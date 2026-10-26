@@ -642,6 +642,18 @@ private:
     //! Connect to screen orientation, window visibility and theme changes.
     void connectSignals();
 
+    /*!
+     * \brief Select the application window to track, and connect to its visibility changes.
+     * \return true if the tracked window changed.
+     *
+     * Prefers the focus window, then keeps the current one (there is no focus window while
+     * the application is in the background), then falls back to the first visible top-level window.
+     */
+    bool refreshWindow();
+
+    //! Connection to the tracked window visibilityChanged() signal.
+    QMetaObject::Connection m_windowVisibilityConnection;
+
     //! Re-read the on-screen keyboard height from Qt's input method and notify on change.
     void refreshKeyboardHeight();
 

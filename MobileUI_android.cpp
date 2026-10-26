@@ -273,14 +273,14 @@ void MobileUIPrivate::setTheme_statusbar(const MobileUI::Theme theme)
 
 void MobileUIPrivate::setColor_navbar(const QColor &color)
 {
-    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() {
+    const bool fullscreenMode = (m_window && m_window->visibility() == QWindow::FullScreen);
+
+    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([color, fullscreenMode]() {
         if (QNativeInterface::QAndroidApplication::sdkVersion() < 35)
         {
             // setNavigationBarColor // Deprecated in API level 35
 
             QJniObject window_android = getAndroidWindow();
-            QWindow *window_qt = qApp->allWindows().isEmpty() ? nullptr : qApp->allWindows().first();
-            const bool fullscreenMode = (window_qt && window_qt->visibility() == QWindow::FullScreen);
 
             // Way more complicated than setColor_statusbar()...
 

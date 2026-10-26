@@ -27,6 +27,9 @@
 
 #include "MobileUI.h"
 
+#include <QPointer>
+#include <QWindow>
+
 /* ************************************************************************** */
 
 class MobileUIPrivate
@@ -34,6 +37,14 @@ class MobileUIPrivate
 public:
     MobileUIPrivate() = default;
     ~MobileUIPrivate() = default;
+
+    /*!
+     * \brief The application window MobileUI is tracking.
+     *
+     * Set by MobileUI::refreshWindow(), and only accessed from the GUI thread.
+     * Backends must read what they need from it before dispatching work to a native thread.
+     */
+    QPointer<QWindow> m_window;
 
     int getDeviceTheme() const;
 

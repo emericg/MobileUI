@@ -114,16 +114,15 @@ void MobileUI::connectSignals()
                          this, [this](Qt::ScreenOrientation) { refreshMobileUI(); });
     }
 
+    // The application window may not exist yet, or be replaced later,
+    // so track it through focus changes (its visibility changes are connected in refreshWindow()).
+
+    QObject::connect(qApp, &QGuiApplication::focusWindowChanged,
+                     this, [this](QWindow *) { if (refreshWindow()) refreshMobileUI(); });
+    refreshWindow();
+
     // The OS may reset the native system bar styles/colors when the application
     // returns to the foreground, so we re-apply them when becoming active again.
-
-    const QWindowList windows = qApp->allWindows();
-    QWindow *window = windows.isEmpty() ? nullptr : windows.first();
-    if (window)
-    {
-        QObject::connect(window, &QWindow::visibilityChanged,
-                         this, [this](QWindow::Visibility) { refreshMobileUI(); });
-    }
 
     QObject::connect(qApp, &QGuiApplication::applicationStateChanged,
                      this, [this](Qt::ApplicationState state) { if (state == Qt::ApplicationActive) refreshMobileUI(); });
@@ -136,6 +135,53 @@ void MobileUI::connectSignals()
         QObject::connect(hints, &QStyleHints::colorSchemeChanged,
                          this, [this](Qt::ColorScheme) { refreshMobileUI(); refreshDeviceTheme(); });
     }
+}
+
+/* ************************************************************************** */
+
+/*!
+ * \brief Tell whether a window can be tracked as the application window.
+ * \param window: the window to check (may be nullptr).
+ * \return true for a top-level, regular window (not a popup, tooltip, dialog...).
+ */
+static bool isApplicationWindow(const QWindow *window)
+{
+    return window && window->isTopLevel() && window->type() == Qt::Window;
+}
+
+bool MobileUI::refreshWindow()
+{
+    QWindow *window = QGuiApplication::focusWindow();
+    if (!isApplicationWindow(window)) window = nullptr;
+
+    // No focus window while the application is in the background, keep tracking the current one
+    if (!window) window = d->m_window;
+
+    if (!window)
+    {
+        const QWindowList windows = QGuiApplication::topLevelWindows();
+        for (QWindow *w : windows)
+        {
+            if (isApplicationWindow(w) && w->isVisible())
+            {
+                window = w;
+                break;
+            }
+        }
+    }
+
+    if (window == d->m_window) return false;
+
+    QObject::disconnect(m_windowVisibilityConnection);
+    d->m_window = window;
+
+    if (window)
+    {
+        m_windowVisibilityConnection = QObject::connect(window, &QWindow::visibilityChanged,
+                                                        this, [this](QWindow::Visibility) { refreshMobileUI(); });
+    }
+
+    return true;
 }
 
 /* ************************************************************************** */
@@ -462,8 +508,7 @@ void MobileUI::refreshSafeAreas()
     int statusbar = 0, navbar = 0, top = 0, left = 0, right = 0, bottom = 0;
     d->getSafeAreaMetrics(statusbar, navbar, top, left, right, bottom);
 
-    const QWindowList windows = qApp->allWindows();
-    QWindow *window = windows.isEmpty() ? nullptr : windows.first();
+    const QWindow *window = d->m_window;
     const bool fullscreenMode = (window && window->visibility() == QWindow::FullScreen);
 
     // When the window is in "full screen" mode, the system bars are not shown
