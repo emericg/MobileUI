@@ -470,11 +470,11 @@ Available feedbacks:
 
 > HapticError // an "error / task failed" notification
 
-These map directly to the iOS feedback generators (selection / impact / notification). Android has no such vocabulary, so each style is mapped to the closest predefined `VibrationEffect` (or a short one-shot vibration on older devices).
+These map directly to the iOS feedback generators (selection / impact / notification). Android has no such vocabulary, so each style is mapped to the closest system `HapticFeedbackConstants` (Android 11+, honoring the user "touch feedback" setting), or to the closest predefined `VibrationEffect` (or a short one-shot vibration) on older devices.
 
 No model of iPad includes a haptic engine. Android tablets usually have one.
 
-> On Android, the `android.permission.VIBRATE` permission must be present in the manifest.
+> On Android 10 and older, the `android.permission.VIBRATE` permission must be present in the manifest.
 
 ### Torch
 

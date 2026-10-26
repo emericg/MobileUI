@@ -80,6 +80,15 @@
 #define EFFECT_TICK                             0x00000002
 #define EFFECT_HEAVY_CLICK                      0x00000005
 
+// HapticFeedbackConstants
+#define HAPTIC_LONG_PRESS                       0
+#define HAPTIC_VIRTUAL_KEY                      1
+#define HAPTIC_CLOCK_TICK                       4
+#define HAPTIC_CONTEXT_CLICK                    6
+#define HAPTIC_CONFIRM                          16  // Added in API level 30
+#define HAPTIC_REJECT                           17  // Added in API level 30
+#define HAPTIC_SEGMENT_TICK                     26  // Added in API level 34
+
 // Screen orientation
 #define SCREEN_ORIENTATION_UNSPECIFIED         -1
 #define SCREEN_ORIENTATION_LANDSCAPE            0
@@ -684,9 +693,8 @@ static QJniObject getVibrator()
                                      name.object<jstring>());
 }
 
-static void doVibrate(jint predefinedEffect, jlong oneShotMs)
+static void doVibrate(const QJniObject &vibrator, jint predefinedEffect, jlong oneShotMs)
 {
-    QJniObject vibrator = getVibrator();
     if (!vibrator.isValid() || !vibrator.callMethod<jboolean>("hasVibrator", "()Z")) return;
 
     QJniObject effect;
@@ -716,8 +724,49 @@ static void doVibrate(jint predefinedEffect, jlong oneShotMs)
 
 void AndroidMobileUI::triggerHapticFeedback(const MobileUI::HapticFeedback type)
 {
-    // Android has no notification/selection haptics, so we map each style to
-    // the closest predefined effect (or one-shot duration on API 28).
+    const int sdk = QNativeInterface::QAndroidApplication::sdkVersion();
+
+    if (sdk >= 30)
+    {
+        // View.performHapticFeedback() with the CONFIRM/REJECT constants // Added in API level 30
+        // System-tuned effects, honoring the user "touch feedback" setting, and no VIBRATE permission needed.
+
+        jint constant = HAPTIC_CONTEXT_CLICK;
+
+        switch (type)
+        {
+        case MobileUI::HapticSelection:
+            constant = (sdk >= 34) ? HAPTIC_SEGMENT_TICK : HAPTIC_CLOCK_TICK;
+            break;
+        case MobileUI::HapticLight:
+            constant = HAPTIC_CONTEXT_CLICK;
+            break;
+        case MobileUI::HapticMedium:
+            constant = HAPTIC_VIRTUAL_KEY;
+            break;
+        case MobileUI::HapticHeavy:
+            constant = HAPTIC_LONG_PRESS;
+            break;
+        case MobileUI::HapticSuccess:
+            constant = HAPTIC_CONFIRM;
+            break;
+        case MobileUI::HapticWarning:
+        case MobileUI::HapticError:
+            constant = HAPTIC_REJECT;
+            break;
+        }
+
+        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([constant]() {
+            QJniObject view = getAndroidDecorView();
+            if (view.isValid())
+            {
+                view.callMethod<jboolean>("performHapticFeedback", "(I)Z", constant);
+            }
+        });
+        return;
+    }
+
+    // Older devices: map each style to the closest predefined vibration effect (or one-shot duration on API 28).
 
     jint effect = EFFECT_TICK;
     jlong ms = 20;
@@ -754,29 +803,35 @@ void AndroidMobileUI::triggerHapticFeedback(const MobileUI::HapticFeedback type)
         break;
     }
 
-    doVibrate(effect, ms);
+    if (!m_vibrator.isValid()) m_vibrator = getVibrator();
+    doVibrate(m_vibrator, effect, ms);
 }
 
 /* ************************************************************************** */
 
-bool AndroidMobileUI::setTorch(const bool on)
+/*!
+ * \brief Find the camera driving the torch.
+ * \param cameraManager: the CameraManager system service.
+ * \return the id of a camera with a flash unit, preferring the back-facing one, or an invalid object if none.
+ */
+static QJniObject findTorchCameraId(const QJniObject &cameraManager)
 {
-    QJniObject activity = QNativeInterface::QAndroidApplication::context();
-    if (!activity.isValid()) return false;
-
-    QJniObject serviceName = QJniObject::fromString("camera");
-    QJniObject cameraManager = activity.callObjectMethod("getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;",
-                                                         serviceName.object<jstring>());
-    if (!cameraManager.isValid()) return false;
-
     QJniObject idList = cameraManager.callObjectMethod("getCameraIdList", "()[Ljava/lang/String;");
-    if (!idList.isValid()) return false;
+    if (!idList.isValid()) return QJniObject();
+
+    // CameraCharacteristics.FLASH_INFO_AVAILABLE (Boolean) and LENS_FACING (Integer)
+    QJniObject flashKey = QJniObject::getStaticObjectField("android/hardware/camera2/CameraCharacteristics",
+                                                           "FLASH_INFO_AVAILABLE",
+                                                           "Landroid/hardware/camera2/CameraCharacteristics$Key;");
+    QJniObject facingKey = QJniObject::getStaticObjectField("android/hardware/camera2/CameraCharacteristics",
+                                                            "LENS_FACING",
+                                                            "Landroid/hardware/camera2/CameraCharacteristics$Key;");
+    if (!flashKey.isValid() || !facingKey.isValid()) return QJniObject();
 
     QJniEnvironment env;
     jobjectArray idArray = idList.object<jobjectArray>();
     const jsize count = env->GetArrayLength(idArray);
 
-    // Pick a camera that has a flash unit, preferring the back-facing one.
     QJniObject torchCameraId;
     for (jsize i = 0; i < count; ++i)
     {
@@ -786,35 +841,56 @@ bool AndroidMobileUI::setTorch(const bool on)
                                                           id.object<jstring>());
         if (!chars.isValid()) continue;
 
-        // CameraCharacteristics.FLASH_INFO_AVAILABLE (Boolean)
-        QJniObject flashKey = QJniObject::getStaticObjectField("android/hardware/camera2/CameraCharacteristics",
-                                                               "FLASH_INFO_AVAILABLE",
-                                                               "Landroid/hardware/camera2/CameraCharacteristics$Key;");
         QJniObject hasFlash = chars.callObjectMethod("get", "(Landroid/hardware/camera2/CameraCharacteristics$Key;)Ljava/lang/Object;",
                                                      flashKey.object());
         if (!hasFlash.isValid() || !hasFlash.callMethod<jboolean>("booleanValue", "()Z")) continue;
 
         torchCameraId = id;
 
-        // CameraCharacteristics.LENS_FACING (Integer); LENS_FACING_BACK == 1
-        QJniObject facingKey = QJniObject::getStaticObjectField("android/hardware/camera2/CameraCharacteristics", "LENS_FACING",
-                                                               "Landroid/hardware/camera2/CameraCharacteristics$Key;");
+        // LENS_FACING_BACK == 1
         QJniObject facing = chars.callObjectMethod("get", "(Landroid/hardware/camera2/CameraCharacteristics$Key;)Ljava/lang/Object;",
                                                    facingKey.object());
 
         if (facing.isValid() && facing.callMethod<jint>("intValue", "()I") == 1) break;
     }
 
-    if (!torchCameraId.isValid()) return false;
+    return torchCameraId;
+}
+
+bool AndroidMobileUI::setTorch(const bool on)
+{
+    if (!m_cameraManager.isValid())
+    {
+        QJniObject activity = QNativeInterface::QAndroidApplication::context();
+        if (!activity.isValid()) return false;
+
+        QJniObject serviceName = QJniObject::fromString("camera");
+        m_cameraManager = activity.callObjectMethod("getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;",
+                                                    serviceName.object<jstring>());
+        if (!m_cameraManager.isValid()) return false;
+    }
+
+    if (!m_torchCameraId.isValid())
+    {
+        m_torchCameraId = findTorchCameraId(m_cameraManager);
+        if (!m_torchCameraId.isValid()) return false;
+    }
 
     // void setTorchMode() doesn't returns operation status, but may throw CameraAccessException, which we treat that as a failure.
     // we call it through raw JNI, because QJniObject::callMethod() clears any pending exception internally before we can inspect it.
 
-    jmethodID setTorchMode = env.findMethod(cameraManager.objectClass(), "setTorchMode", "(Ljava/lang/String;Z)V");
+    QJniEnvironment env;
+    jmethodID setTorchMode = env.findMethod(m_cameraManager.objectClass(), "setTorchMode", "(Ljava/lang/String;Z)V");
     if (!setTorchMode) return false;
 
-    env->CallVoidMethod(cameraManager.object(), setTorchMode, torchCameraId.object<jstring>(), static_cast<jboolean>(on));
-    if (env.checkAndClearExceptions()) return false;
+    env->CallVoidMethod(m_cameraManager.object(), setTorchMode, m_torchCameraId.object<jstring>(), static_cast<jboolean>(on));
+    if (env.checkAndClearExceptions())
+    {
+        // The camera may be busy (CameraAccessException) or gone (IllegalArgumentException),
+        // so resolve the camera again on the next call.
+        m_torchCameraId = QJniObject();
+        return false;
+    }
 
     return true;
 }

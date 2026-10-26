@@ -509,7 +509,8 @@ public:
      *
      * These mirror the iOS feedback generators (impact / notification / selection).
      * Android has no equivalent vocabulary, so each style is mapped to the closest
-     * predefined VibrationEffect (or a short one-shot vibration on older devices).
+     * system haptic feedback constant (Android 11+), or to the closest predefined
+     * VibrationEffect (or a short one-shot vibration) on older devices.
      */
     enum HapticFeedback {
         HapticSelection = 0,    //!< A light tick, for a selection moving between values.
@@ -526,7 +527,8 @@ public:
      * \brief Trigger an haptic feedback.
      * \param type: see MobileUI::HapticFeedback enum. Default is a "light" haptic feedback.
      * \note iPads don't support haptic feedbacks.
-     * \note On Android the "android.permission.VIBRATE" must be added to the manifest.
+     * \note On Android 11+ the system haptic feedback is used, honoring the user "touch feedback" setting.
+     * \note On Android 10 and older the "android.permission.VIBRATE" must be added to the manifest.
      */
     Q_INVOKABLE void hapticFeedback(const MobileUI::HapticFeedback type = MobileUI::HapticLight);
     Q_INVOKABLE void vibrate(const MobileUI::HapticFeedback type = MobileUI::HapticLight);

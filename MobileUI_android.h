@@ -28,6 +28,7 @@
 #include "MobileUI_private.h"
 
 #include <QVariant>
+#include <QJniObject>
 
 #include <functional>
 
@@ -56,6 +57,10 @@ class AndroidMobileUI : public PlatformMobileUI
      * so an unbounded wait could deadlock both threads.
      */
     static QVariant runOnAndroidMainThreadSync(const std::function<QVariant()> &runnable);
+
+    QJniObject m_vibrator;          //!< Cached Vibrator service, resolved on first use.
+    QJniObject m_cameraManager;     //!< Cached CameraManager service, resolved on first torch use.
+    QJniObject m_torchCameraId;     //!< Cached id of the camera driving the torch, resolved on first torch use.
 
 public:
     explicit AndroidMobileUI(QObject *parent = nullptr);
