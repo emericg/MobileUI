@@ -34,7 +34,9 @@
 
 class QQmlEngine;
 class QJSEngine;
+
 class MobileUIPrivate;
+struct MobileUISafeAreaMetrics;
 
 /* ************************************************************************** */
 
@@ -375,6 +377,7 @@ public:
      *
      * It is called automatically by refreshMobileUI() whenever the screen orientation
      * or the window visibility changes, and usually does not need be called by hand.
+     * The values may be updated asynchronously (Android), listen to safeAreaUpdated().
      */
     Q_INVOKABLE void refreshSafeAreas();
 
@@ -654,8 +657,23 @@ private:
     //! Connection to the tracked window visibilityChanged() signal.
     QMetaObject::Connection m_windowVisibilityConnection;
 
-    //! Re-read the on-screen keyboard height from Qt's input method and notify on change.
+    //! Request the on-screen keyboard height from the backend, applied by applyKeyboardHeight().
     void refreshKeyboardHeight();
+
+    /*!
+     * \brief Store the on-screen keyboard height, and notify on change.
+     * \param height: the backend height, or -1 to fall back to Qt's input method.
+     */
+    void applyKeyboardHeight(int height);
+
+    /*!
+     * \brief Store the system bar sizes and safe areas read by the backend, and notify on change.
+     * \param m: the metrics read by the backend.
+     *
+     * The system bars are ignored in full screen mode,
+     * and every safe area is ignored on iOS without a maximized geometry hint.
+     */
+    void applySafeAreas(const MobileUISafeAreaMetrics &m);
 
     //! Get a theme from a given color (when in "auto" mode only).
     MobileUI::Theme deriveStatusbarTheme(const QColor &color) const;

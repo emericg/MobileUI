@@ -136,36 +136,39 @@ void MobileUIPrivate::setTheme_navbar(const MobileUI::Theme theme)
 
 /* ************************************************************************** */
 
-void MobileUIPrivate::getSafeAreaMetrics(int &statusbarHeight, int &navbarHeight,
-                                         int &top, int &left, int &right, int &bottom) const
+void MobileUIPrivate::getSafeAreaMetrics(QObject *context,
+                                         std::function<void (const MobileUISafeAreaMetrics &)> callback) const
 {
-    statusbarHeight = navbarHeight = 0;
+    Q_UNUSED(context)
+
+    MobileUISafeAreaMetrics metrics;
 
     UIWindowScene *windowScene = activeWindowScene();
     if (windowScene)
     {
         CGSize statusBarSize = windowScene.statusBarManager.statusBarFrame.size;
-        statusbarHeight = static_cast<int>(std::lround(MIN(statusBarSize.width, statusBarSize.height)));
+        metrics.statusbarHeight = static_cast<int>(std::lround(MIN(statusBarSize.width, statusBarSize.height)));
     }
-
-    top = left = right = bottom = 0;
 
     UIWindow *keyWindow = windowScene.keyWindow;
     if (keyWindow)
     {
         UIEdgeInsets insets = keyWindow.safeAreaInsets;
-        top = static_cast<int>(std::lround(insets.top));
-        left = static_cast<int>(std::lround(insets.left));
-        right = static_cast<int>(std::lround(insets.right));
-        bottom = static_cast<int>(std::lround(insets.bottom));
+        metrics.top = static_cast<int>(std::lround(insets.top));
+        metrics.left = static_cast<int>(std::lround(insets.left));
+        metrics.right = static_cast<int>(std::lround(insets.right));
+        metrics.bottom = static_cast<int>(std::lround(insets.bottom));
     }
+
+    callback(metrics);
 }
 
 /* ************************************************************************** */
 
-int MobileUIPrivate::getKeyboardHeight() const
+void MobileUIPrivate::getKeyboardHeight(QObject *context, std::function<void (int)> callback) const
 {
-    return -1;
+    Q_UNUSED(context)
+    callback(-1);
 }
 
 int MobileUIPrivate::getScreenBrightness() const

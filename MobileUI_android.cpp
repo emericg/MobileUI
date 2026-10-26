@@ -27,6 +27,11 @@
 #include <QScreen>
 #include <QWindow>
 #include <QTimer>
+#include <QFuture>
+#include <QDeadlineTimer>
+#include <QPointer>
+#include <QMetaObject>
+#include <QDebug>
 
 #include <QJniObject>
 #include <QJniEnvironment>
@@ -93,15 +98,68 @@
 
 /* ************************************************************************** */
 
+//! Maximum time the Qt thread waits for a result from the Android main thread.
+static constexpr int s_androidMainThreadTimeoutMs = 100;
+
+/*!
+ * \brief Run a runnable on the Android main thread, and wait (for a bounded time) for its result.
+ * \param runnable: the code to run, it must only capture by value (it may outlive this call).
+ * \return the runnable result, or an invalid QVariant if it did not complete in time.
+ *
+ * The Android main thread may itself be blocked waiting on the Qt thread,
+ * for instance while the activity is paused and its surface destroyed,
+ * so an unbounded wait could deadlock both threads.
+ */
+static QVariant runOnAndroidMainThreadSync(const std::function<QVariant()> &runnable)
+{
+    QFuture<QVariant> future = QNativeInterface::QAndroidApplication::runOnAndroidMainThread(
+        runnable, QDeadlineTimer(s_androidMainThreadTimeoutMs));
+    future.waitForFinished();
+
+    if (future.isCanceled() || future.resultCount() < 1)
+    {
+        qWarning() << "MobileUI: Android main thread call timed out after" << s_androidMainThreadTimeoutMs << "ms";
+        return QVariant();
+    }
+
+    return future.result();
+}
+
+/*!
+ * \brief Post a result from the Android main thread back to the thread of its receiver.
+ * \param receiver: the object the result is delivered to, nothing is posted if it is gone.
+ * \param deliver: the code to run on the receiver thread.
+ */
+static void postToReceiver(const QPointer<QObject> &receiver, std::function<void ()> deliver)
+{
+    if (receiver) QMetaObject::invokeMethod(receiver.data(), std::move(deliver), Qt::QueuedConnection);
+}
+
+/*!
+ * \brief Get the device pixel ratio of the tracked window, or the application one.
+ * \note Must be called from the Qt thread, then passed to the Android main thread code.
+ */
+static qreal devicePixelRatio(const QWindow *window)
+{
+    return window ? window->devicePixelRatio() : qApp->devicePixelRatio();
+}
+
+/* ************************************************************************** */
+
 static QJniObject getAndroidWindow()
 {
     QJniObject activity = QNativeInterface::QAndroidApplication::context();
+    if (!activity.isValid()) return QJniObject();
+
     return activity.callObjectMethod("getWindow", "()Landroid/view/Window;");
 }
 
 static QJniObject getAndroidDecorView()
 {
-    return getAndroidWindow().callObjectMethod("getDecorView", "()Landroid/view/View;");
+    QJniObject window = getAndroidWindow();
+    if (!window.isValid()) return QJniObject();
+
+    return window.callObjectMethod("getDecorView", "()Landroid/view/View;");
 }
 
 static QJniObject getInsetsController()
@@ -110,7 +168,10 @@ static QJniObject getInsetsController()
     {
         // getInsetsController // Added in API level 30
 
-        return getAndroidWindow().callObjectMethod("getInsetsController", "()Landroid/view/WindowInsetsController;");
+        QJniObject window = getAndroidWindow();
+        if (!window.isValid()) return QJniObject();
+
+        return window.callObjectMethod("getInsetsController", "()Landroid/view/WindowInsetsController;");
     }
 
     return QJniObject();
@@ -120,7 +181,19 @@ static QJniObject getAndroidRootWindowInsets()
 {
     // getRootWindowInsets // Added in API level 28
 
-    return getAndroidDecorView().callObjectMethod("getRootWindowInsets", "()Landroid/view/WindowInsets;");
+    QJniObject view = getAndroidDecorView();
+    if (!view.isValid()) return QJniObject();
+
+    return view.callObjectMethod("getRootWindowInsets", "()Landroid/view/WindowInsets;");
+}
+
+//! Get the application Resources, or an invalid object if there is no context.
+static QJniObject getAndroidResources()
+{
+    QJniObject activity = QNativeInterface::QAndroidApplication::context();
+    if (!activity.isValid()) return QJniObject();
+
+    return activity.callObjectMethod("getResources", "()Landroid/content/res/Resources;");
 }
 
 static QJniObject getDisplayCutout()
@@ -156,9 +229,9 @@ static QJniObject getAndroidDisplay()
 
 /* ************************************************************************** */
 
-static int pxToDip(int px)
+static int pxToDip(int px, qreal dpr)
 {
-    return static_cast<int>(std::lround(px / qApp->devicePixelRatio()));
+    return static_cast<int>(std::lround(px / dpr));
 }
 
 static int insetField(const QJniObject &insets, const char *insetType, const char *side)
@@ -177,14 +250,14 @@ static int insetField(const QJniObject &insets, const char *insetType, const cha
     return inset.getField<jint>(side);
 }
 
-static int dimenHeight(const char *name, int fallbackValue)
+static int dimenHeight(const char *name, int fallbackValue, qreal dpr)
 {
     //if (QNativeInterface::QAndroidApplication::sdkVersion() < 28) return fallbackValue;
 
     // Legacy system bar height fallback, via the platform dimension resource // Call from Android thread!
 
-    QJniObject activity = QNativeInterface::QAndroidApplication::context();
-    QJniObject resources = activity.callObjectMethod("getResources", "()Landroid/content/res/Resources;");
+    QJniObject resources = getAndroidResources();
+    if (!resources.isValid()) return fallbackValue;
 
     QJniObject jname = QJniObject::fromString(name);
     QJniObject jtype = QJniObject::fromString("dimen");
@@ -195,7 +268,7 @@ static int dimenHeight(const char *name, int fallbackValue)
 
     if (identifier > 0)
     {
-        return pxToDip(resources.callMethod<int>("getDimensionPixelSize", "(I)I", identifier));
+        return pxToDip(resources.callMethod<int>("getDimensionPixelSize", "(I)I", identifier), dpr);
     }
 
     return fallbackValue;
@@ -205,18 +278,20 @@ static int dimenHeight(const char *name, int fallbackValue)
 
 int MobileUIPrivate::getDeviceTheme() const
 {
-    return QNativeInterface::QAndroidApplication::runOnAndroidMainThread([] {
-            QJniObject activity = QNativeInterface::QAndroidApplication::context();
-            QJniObject resources = activity.callObjectMethod("getResources", "()Landroid/content/res/Resources;");
-            QJniObject conf = resources.callObjectMethod("getConfiguration", "()Landroid/content/res/Configuration;");
+    const QVariant theme = runOnAndroidMainThreadSync([]() -> QVariant {
+        QJniObject resources = getAndroidResources();
+        if (!resources.isValid()) return QVariant();
 
-            int uiMode = (conf.getField<int>("uiMode") & UI_MODE_NIGHT_MASK);
+        QJniObject conf = resources.callObjectMethod("getConfiguration", "()Landroid/content/res/Configuration;");
+        if (!conf.isValid()) return QVariant();
 
-            return (uiMode == UI_MODE_NIGHT_YES) ? MobileUI::Theme::Dark
-                                                 : MobileUI::Theme::Light;
-        })
-    .result()
-    .toInt();
+        int uiMode = (conf.getField<int>("uiMode") & UI_MODE_NIGHT_MASK);
+
+        return (uiMode == UI_MODE_NIGHT_YES) ? MobileUI::Theme::Dark
+                                             : MobileUI::Theme::Light;
+    });
+
+    return theme.isValid() ? theme.toInt() : MobileUI::Theme::Auto;
 }
 
 /* ************************************************************************** */
@@ -229,6 +304,8 @@ void MobileUIPrivate::setColor_statusbar(const QColor &color)
             // setStatusBarColor // Added in API level 21 // Deprecated in API level 35
 
             QJniObject window = getAndroidWindow();
+            if (!window.isValid()) return;
+
             window.callMethod<void>("addFlags", "(I)V", FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
             window.callMethod<void>("clearFlags", "(I)V", FLAG_TRANSLUCENT_STATUS);
             window.callMethod<void>("setStatusBarColor", "(I)V", color.rgba());
@@ -257,6 +334,7 @@ void MobileUIPrivate::setTheme_statusbar(const MobileUI::Theme theme)
             // setSystemUiVisibility // Added in API level 23 // Deprecated in API level 30
 
             QJniObject view = getAndroidDecorView();
+            if (!view.isValid()) return;
 
             int visibility = view.callMethod<int>("getSystemUiVisibility", "()I");
             if (theme == MobileUI::Theme::Light)
@@ -281,6 +359,7 @@ void MobileUIPrivate::setColor_navbar(const QColor &color)
             // setNavigationBarColor // Deprecated in API level 35
 
             QJniObject window_android = getAndroidWindow();
+            if (!window_android.isValid()) return;
 
             // Way more complicated than setColor_statusbar()...
 
@@ -325,6 +404,7 @@ void MobileUIPrivate::setTheme_navbar(const MobileUI::Theme theme)
             // getSystemUiVisibility // Added in API level 23 // Deprecated in API level 30
 
             QJniObject view = getAndroidDecorView();
+            if (!view.isValid()) return;
 
             int visibility = view.callMethod<int>("getSystemUiVisibility", "()I");
             if (theme == MobileUI::Theme::Light)
@@ -339,16 +419,22 @@ void MobileUIPrivate::setTheme_navbar(const MobileUI::Theme theme)
 
 /* ************************************************************************** */
 
-void MobileUIPrivate::getSafeAreaMetrics(int &statusbarHeight, int &navbarHeight,
-                                         int &top, int &left, int &right, int &bottom) const
+void MobileUIPrivate::getSafeAreaMetrics(QObject *context, std::function<void (const MobileUISafeAreaMetrics &)> callback) const
 {
-    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([&]() -> void {
-        QJniObject insets = getAndroidRootWindowInsets(); // called just once
+    // While the app is not active its surface may be torn down, and the insets are
+    // meaningless anyway: they are read again when the app becomes active.
+    if (QGuiApplication::applicationState() != Qt::ApplicationActive) return;
 
-        if (!insets.isValid()) {
-            statusbarHeight = navbarHeight = top = left = right = bottom = 0;
-            return;
-        }
+    // Never wait for the Android main thread here: it may be blocked on the Qt thread
+    // (ex: an input method query), the result is posted back to the Qt thread instead.
+    const QPointer<QObject> receiver(context);
+    const qreal dpr = devicePixelRatio(m_window);
+
+    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([receiver, callback, dpr]() {
+        MobileUISafeAreaMetrics m;
+
+        QJniObject insets = getAndroidRootWindowInsets(); // called just once
+        if (!insets.isValid()) return; // keep the current values
 
         const int sdk = QNativeInterface::QAndroidApplication::sdkVersion();
 
@@ -359,13 +445,13 @@ void MobileUIPrivate::getSafeAreaMetrics(int &statusbarHeight, int &navbarHeight
         {
             // status/navigation bar is the top/bottom inset; a side-mounted bar in
             // landscape reads 0 here and is folded into the left/right safe areas below.
-            statusbarHeight = pxToDip(insetField(insets, "statusBars", "top"));
-            navbarHeight = pxToDip(insetField(insets, "navigationBars", "bottom"));
+            m.statusbarHeight = pxToDip(insetField(insets, "statusBars", "top"), dpr);
+            m.navbarHeight = pxToDip(insetField(insets, "navigationBars", "bottom"), dpr);
         }
         else
         {
-            statusbarHeight = dimenHeight("status_bar_height", 24);
-            navbarHeight = dimenHeight("navigation_bar_height", 48);
+            m.statusbarHeight = dimenHeight("status_bar_height", 24, dpr);
+            m.navbarHeight = dimenHeight("navigation_bar_height", 48, dpr);
         }
 
         // Screen safe areas: the display cutout
@@ -374,76 +460,101 @@ void MobileUIPrivate::getSafeAreaMetrics(int &statusbarHeight, int &navbarHeight
         QJniObject cutout = insets.callObjectMethod("getDisplayCutout", "()Landroid/view/DisplayCutout;");
         if (cutout.isValid())
         {
-            top = pxToDip(cutout.callMethod<int>("getSafeInsetTop", "()I"));
-            left = pxToDip(cutout.callMethod<int>("getSafeInsetLeft", "()I"));
-            right = pxToDip(cutout.callMethod<int>("getSafeInsetRight", "()I"));
-            bottom = pxToDip(cutout.callMethod<int>("getSafeInsetBottom", "()I"));
+            m.top = pxToDip(cutout.callMethod<int>("getSafeInsetTop", "()I"), dpr);
+            m.left = pxToDip(cutout.callMethod<int>("getSafeInsetLeft", "()I"), dpr);
+            m.right = pxToDip(cutout.callMethod<int>("getSafeInsetRight", "()I"), dpr);
+            m.bottom = pxToDip(cutout.callMethod<int>("getSafeInsetBottom", "()I"), dpr);
 
             if (sdk >= 30)
             {
-                const int barLeft = pxToDip(insetField(insets, "systemBars", "left"));
-                const int barRight = pxToDip(insetField(insets, "systemBars", "right"));
-                if (barLeft > left) left = barLeft;
-                if (barRight > right) right = barRight;
+                const int barLeft = pxToDip(insetField(insets, "systemBars", "left"), dpr);
+                const int barRight = pxToDip(insetField(insets, "systemBars", "right"), dpr);
+                if (barLeft > m.left) m.left = barLeft;
+                if (barRight > m.right) m.right = barRight;
             }
         }
-    }).waitForFinished();
+
+        postToReceiver(receiver, [callback, m]() { callback(m); });
+    });
 }
 
 /* ************************************************************************** */
 
-int MobileUIPrivate::getKeyboardHeight() const
+void MobileUIPrivate::getKeyboardHeight(QObject *context, std::function<void (int)> callback) const
 {
-    return QNativeInterface::QAndroidApplication::runOnAndroidMainThread([]() -> int {
-            // WindowInsets.Type.ime() // Added in API level 30
-            if (QNativeInterface::QAndroidApplication::sdkVersion() < 30) return -1;
+    // WindowInsets.Type.ime() // Added in API level 30
+    if (QNativeInterface::QAndroidApplication::sdkVersion() < 30)
+    {
+        callback(-1);
+        return;
+    }
 
-            QJniObject insets = getAndroidRootWindowInsets();
-            if (!insets.isValid()) return -1;
+    // Never wait for the Android main thread here: this is called from the input method signals,
+    // while the Android main thread may be blocked on the Qt thread for an input method query.
+    const QPointer<QObject> receiver(context);
+    const qreal dpr = devicePixelRatio(m_window);
 
-            return pxToDip(insetField(insets, "ime", "bottom"));
-        })
-    .result()
-    .toInt();
+    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([receiver, callback, dpr]() {
+        int height = -1;
+
+        QJniObject insets = getAndroidRootWindowInsets();
+        if (insets.isValid()) height = pxToDip(insetField(insets, "ime", "bottom"), dpr);
+
+        postToReceiver(receiver, [callback, height]() { callback(height); });
+    });
 }
 
 /* ************************************************************************** */
 
 int MobileUIPrivate::getScreenBrightness() const
 {
-    return QNativeInterface::QAndroidApplication::runOnAndroidMainThread([] {
-            // If a brightness override has been set for the current app window, use it.
-            // screenBrightness is a float in [0.0, 1.0], or -1 when unset.
-            QJniObject layoutParams = getAndroidWindow().callObjectMethod("getAttributes", "()Landroid/view/WindowManager$LayoutParams;");
-            float brightnessApp = layoutParams.getField<jfloat>("screenBrightness");
-            if (brightnessApp >= 0.f) return static_cast<int>(std::lround(brightnessApp * 100.f));
+    const QVariant brightness = runOnAndroidMainThreadSync([]() -> QVariant {
+        // If a brightness override has been set for the current app window, use it.
+        // screenBrightness is a float in [0.0, 1.0], or -1 when unset.
+        QJniObject window = getAndroidWindow();
+        if (window.isValid())
+        {
+            QJniObject layoutParams = window.callObjectMethod("getAttributes", "()Landroid/view/WindowManager$LayoutParams;");
+            if (layoutParams.isValid())
+            {
+                float brightnessApp = layoutParams.getField<jfloat>("screenBrightness");
+                if (brightnessApp >= 0.f) return static_cast<int>(std::lround(brightnessApp * 100.f));
+            }
+        }
 
-            // Otherwise, fall back to the OS-wide brightness
-            // Settings.System.SCREEN_BRIGHTNESS is an integer in [0, 255].
-            constexpr jint brightnessUnavailable = BRIGHTNESS_OVERRIDE_NONE;
-            QJniObject activity = QNativeInterface::QAndroidApplication::context();
-            QJniObject contentResolver = activity.callObjectMethod("getContentResolver", "()Landroid/content/ContentResolver;");
-            QJniObject SCREEN_BRIGHTNESS = QJniObject::getStaticObjectField("android/provider/Settings$System",
-                                                                            "SCREEN_BRIGHTNESS", "Ljava/lang/String;");
-            jint brightnessOS = QJniObject::callStaticMethod<jint>("android/provider/Settings$System", "getInt",
-                                                                   "(Landroid/content/ContentResolver;Ljava/lang/String;I)I",
-                                                                   contentResolver.object(), SCREEN_BRIGHTNESS.object<jstring>(),
-                                                                   brightnessUnavailable);
+        // Otherwise, fall back to the OS-wide brightness
+        // Settings.System.SCREEN_BRIGHTNESS is an integer in [0, 255].
+        constexpr jint brightnessUnavailable = BRIGHTNESS_OVERRIDE_NONE;
+        QJniObject activity = QNativeInterface::QAndroidApplication::context();
+        if (!activity.isValid()) return -1;
 
-            if (brightnessOS < 0) return -1; // unavailable
+        QJniObject contentResolver = activity.callObjectMethod("getContentResolver", "()Landroid/content/ContentResolver;");
+        QJniObject SCREEN_BRIGHTNESS = QJniObject::getStaticObjectField("android/provider/Settings$System",
+                                                                        "SCREEN_BRIGHTNESS", "Ljava/lang/String;");
+        if (!contentResolver.isValid() || !SCREEN_BRIGHTNESS.isValid()) return -1;
 
-            constexpr float brightnessMax = 255.f;
-            return static_cast<int>(std::lround((brightnessOS / brightnessMax) * 100.f));
-        })
-    .result()
-    .toInt();
+        jint brightnessOS = QJniObject::callStaticMethod<jint>("android/provider/Settings$System", "getInt",
+                                                               "(Landroid/content/ContentResolver;Ljava/lang/String;I)I",
+                                                               contentResolver.object(), SCREEN_BRIGHTNESS.object<jstring>(),
+                                                               brightnessUnavailable);
+
+        if (brightnessOS < 0) return -1; // unavailable
+
+        constexpr float brightnessMax = 255.f;
+        return static_cast<int>(std::lround((brightnessOS / brightnessMax) * 100.f));
+    });
+
+    return brightness.isValid() ? brightness.toInt() : -1;
 }
 
 void MobileUIPrivate::setScreenBrightness(const int value)
 {
     QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() {
         QJniObject window = getAndroidWindow();
+        if (!window.isValid()) return;
+
         QJniObject layoutParams = window.callObjectMethod("getAttributes", "()Landroid/view/WindowManager$LayoutParams;");
+        if (!layoutParams.isValid()) return;
 
         // A negative value releases the app override and hands brightness back to the system.
         float brightness = BRIGHTNESS_OVERRIDE_NONE;
@@ -485,6 +596,7 @@ void MobileUIPrivate::setScreenAlwaysOn(const bool on)
 {
     QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() {
         QJniObject window = getAndroidWindow();
+        if (!window.isValid()) return;
 
         if (on)
             window.callMethod<void>("addFlags", "(I)V", FLAG_KEEP_SCREEN_ON);
@@ -497,6 +609,7 @@ void MobileUIPrivate::setScreenSecure(const bool on)
 {
     QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() {
         QJniObject window = getAndroidWindow();
+        if (!window.isValid()) return;
 
         // FLAG_SECURE blocks screenshots/recording, hides the recent-apps thumbnail,
         // and prevents mirroring to non-secure external displays.
@@ -511,6 +624,8 @@ void MobileUIPrivate::setScreenHighRefreshRate(const bool value)
 {
     QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() {
         QJniObject window = getAndroidWindow();
+        if (!window.isValid()) return;
+
         QJniObject layoutParams = window.callObjectMethod("getAttributes", "()Landroid/view/WindowManager$LayoutParams;");
         if (!layoutParams.isValid()) return;
 
@@ -711,9 +826,10 @@ bool MobileUIPrivate::setTorch(const bool on)
     // void setTorchMode() doesn't returns operation status, but may throw CameraAccessException, which we treat that as a failure.
     // we call it through raw JNI, because QJniObject::callMethod() clears any pending exception internally before we can inspect it.
 
-    jclass cameraManagerClass = env->GetObjectClass(cameraManager.object());
-    jmethodID setTorchMode = env->GetMethodID(cameraManagerClass, "setTorchMode", "(Ljava/lang/String;Z)V");
-    env->CallVoidMethod(cameraManager.object(), setTorchMode, torchCameraId.object<jstring>(), on);
+    jmethodID setTorchMode = env.findMethod(cameraManager.objectClass(), "setTorchMode", "(Ljava/lang/String;Z)V");
+    if (!setTorchMode) return false;
+
+    env->CallVoidMethod(cameraManager.object(), setTorchMode, torchCameraId.object<jstring>(), static_cast<jboolean>(on));
     if (env.checkAndClearExceptions()) return false;
 
     return true;

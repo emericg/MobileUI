@@ -209,6 +209,8 @@ void MobileUI::refreshMobileUI()
 void MobileUI::refreshDeviceTheme()
 {
     const MobileUI::Theme theme = static_cast<MobileUI::Theme>(d->getDeviceTheme());
+    if (theme == MobileUI::Auto) return; // could not be read, keep the current one
+
     if (theme != m_osTheme)
     {
         m_osTheme = theme;
@@ -505,8 +507,13 @@ void MobileUI::setNavbarTheme_fromColor_refresh()
 
 void MobileUI::refreshSafeAreas()
 {
-    int statusbar = 0, navbar = 0, top = 0, left = 0, right = 0, bottom = 0;
-    d->getSafeAreaMetrics(statusbar, navbar, top, left, right, bottom);
+    d->getSafeAreaMetrics(this, [this](const MobileUISafeAreaMetrics &m) { applySafeAreas(m); });
+}
+
+void MobileUI::applySafeAreas(const MobileUISafeAreaMetrics &m)
+{
+    int statusbar = m.statusbarHeight, navbar = m.navbarHeight;
+    int top = m.top, left = m.left, right = m.right, bottom = m.bottom;
 
     const QWindow *window = d->m_window;
     const bool fullscreenMode = (window && window->visibility() == QWindow::FullScreen);
@@ -564,7 +571,11 @@ void MobileUI::refreshKeyboardHeight()
     // In practice Qt fires these signals when the keyboard shows/hides, which is
     // enough for everything except tracking the keyboard's slide-in/out per frame animation.
 
-    int height = d->getKeyboardHeight();
+    d->getKeyboardHeight(this, [this](int height) { applyKeyboardHeight(height); });
+}
+
+void MobileUI::applyKeyboardHeight(int height)
+{
     if (height < 0)
     {
         // Fall back to Qt's input method

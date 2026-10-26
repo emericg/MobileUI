@@ -50,15 +50,16 @@ void MobileUIPrivate::setTheme_navbar(const MobileUI::Theme theme)
     Q_UNUSED(theme)
 }
 
-void MobileUIPrivate::getSafeAreaMetrics(int &statusbarHeight, int &navbarHeight,
-                                         int &top, int &left, int &right, int &bottom) const
+void MobileUIPrivate::getSafeAreaMetrics(QObject *context, std::function<void (const MobileUISafeAreaMetrics &)> callback) const
 {
-    statusbarHeight = navbarHeight = top = left = right = bottom = 0;
+    Q_UNUSED(context)
+    callback(MobileUISafeAreaMetrics());
 }
 
-int MobileUIPrivate::getKeyboardHeight() const
+void MobileUIPrivate::getKeyboardHeight(QObject *context, std::function<void (int)> callback) const
 {
-    return -1;
+    Q_UNUSED(context)
+    callback(-1);
 }
 
 int MobileUIPrivate::getScreenBrightness() const
