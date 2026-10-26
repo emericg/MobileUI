@@ -27,10 +27,10 @@
 
 #include "MobileUI.h"
 
+#include <QObject>
+#include <QColor>
 #include <QPointer>
 #include <QWindow>
-
-#include <functional>
 
 /* ************************************************************************** */
 
@@ -49,71 +49,101 @@ struct MobileUISafeAreaMetrics
 
 /* ************************************************************************** */
 
-class MobileUIPrivate
+/*!
+ * \brief Internal platform backend behind MobileUI.
+ *
+ * This is the module's private interface: the base class provides a dummy
+ * default implementation, used as is on desktop platforms.
+ */
+class PlatformMobileUI : public QObject
 {
-public:
-    MobileUIPrivate() = default;
-    ~MobileUIPrivate() = default;
+    Q_OBJECT
+
+Q_SIGNALS:
+    /*!
+     * \brief Result of a refreshSafeAreaMetrics() request.
+     * \param metrics: the system bar sizes and safe area insets.
+     *
+     * May be emitted from a native thread, the connection to MobileUI is then queued.
+     */
+    void safeAreaMetricsUpdated(const MobileUISafeAreaMetrics &metrics);
 
     /*!
-     * \brief The application window MobileUI is tracking.
+     * \brief Result of a refreshKeyboardHeight() request.
+     * \param height: the keyboard height (in device-independent pixels), or -1 if the backend can't read it.
      *
-     * Set by MobileUI::refreshWindow(), and only accessed from the GUI thread.
-     * Backends must read what they need from it before dispatching work to a native thread.
+     * May be emitted from a native thread, the connection to MobileUI is then queued.
      */
-    QPointer<QWindow> m_window;
+    void keyboardHeightUpdated(int height);
+
+public:
+    PlatformMobileUI(QObject *parent = nullptr) : QObject(parent) { }
+    virtual ~PlatformMobileUI() = default;
+
+    //! Set the application window MobileUI is tracking (see MobileUI::refreshWindow()).
+    void setWindow(QWindow *window) { m_window = window; }
+
+    //! Get the application window MobileUI is tracking, or nullptr.
+    QWindow *getWindow() const { return m_window; }
 
     /*!
      * \brief Read the device theme.
      * \return MobileUI::Light or MobileUI::Dark, or MobileUI::Auto when it could not be read.
      */
-    int getDeviceTheme() const;
+    virtual MobileUI::Theme getDeviceTheme() const { return MobileUI::Light; }
 
-    void setColor_statusbar(const QColor &color);
-    void setTheme_statusbar(const MobileUI::Theme theme);
+    virtual void setColor_statusbar(const QColor &color) { Q_UNUSED(color) }
+    virtual void setTheme_statusbar(const MobileUI::Theme theme) { Q_UNUSED(theme) }
 
-    void setColor_navbar(const QColor &color);
-    void setTheme_navbar(const MobileUI::Theme theme);
+    virtual void setColor_navbar(const QColor &color) { Q_UNUSED(color) }
+    virtual void setTheme_navbar(const MobileUI::Theme theme) { Q_UNUSED(theme) }
 
     /*!
      * \brief Read all system bar sizes and safe area insets in a single pass.
-     * \param context: the object the callback is delivered to, the callback is dropped if it is destroyed.
-     * \param callback: receives the metrics, on the thread of context.
-     *        It is not called when the metrics could not be read (the caller keeps its previous values).
+     *
+     * The result is delivered through safeAreaMetricsUpdated(),
+     * which is not emitted when the metrics could not be read (MobileUI keeps its previous values).
      *
      * A single pass means a single backend round-trip,
      * which matters for the Android backend and its Android main thread usage.
      * The Android backend never waits for the Android main thread, as it may itself be waiting
-     * on the Qt thread (ex: an input method query), the callback is then called asynchronously.
+     * on the Qt thread (ex: an input method query), the signal is then emitted asynchronously.
      */
-    void getSafeAreaMetrics(QObject *context, std::function<void (const MobileUISafeAreaMetrics &)> callback) const;
+    virtual void refreshSafeAreaMetrics() { Q_EMIT safeAreaMetricsUpdated(MobileUISafeAreaMetrics()); }
 
     /*!
      * \brief Read the on-screen keyboard height.
-     * \param context: the object the callback is delivered to, the callback is dropped if it is destroyed.
-     * \param callback: receives the keyboard height (in device-independent pixels),
-     *        or -1 if the backend can't read it, on the thread of context.
      *
-     * Same threading rules as getSafeAreaMetrics().
+     * The result is delivered through keyboardHeightUpdated().
+     * Same threading rules as refreshSafeAreaMetrics().
      */
-    void getKeyboardHeight(QObject *context, std::function<void (int)> callback) const;
+    virtual void refreshKeyboardHeight() { Q_EMIT keyboardHeightUpdated(-1); }
 
-    int getScreenBrightness() const;
-    void setScreenBrightness(const int value);
+    virtual int getScreenBrightness() const { return -1; }
+    virtual void setScreenBrightness(const int value) { Q_UNUSED(value) }
 
-    void setScreenLockOrientation(const MobileUI::ScreenLockOrientation orientation);
+    virtual void setScreenLockOrientation(const MobileUI::ScreenLockOrientation orientation) { Q_UNUSED(orientation) }
 
-    void setScreenAlwaysOn(const bool on);
+    virtual void setScreenAlwaysOn(const bool on) { Q_UNUSED(on) }
 
-    void setScreenSecure(const bool on);
+    virtual void setScreenSecure(const bool on) { Q_UNUSED(on) }
 
-    void setScreenHighRefreshRate(const bool value);
+    virtual void setScreenHighRefreshRate(const bool value) { Q_UNUSED(value) }
 
-    void triggerHapticFeedback(const MobileUI::HapticFeedback type);
+    virtual void triggerHapticFeedback(const MobileUI::HapticFeedback type) { Q_UNUSED(type) }
 
-    bool setTorch(const bool on);
+    virtual bool setTorch(const bool on) { Q_UNUSED(on) return false; }
 
-    void backToHomeScreen();
+    virtual void backToHomeScreen() { }
+
+protected:
+    /*!
+     * \brief The application window MobileUI is tracking.
+     *
+     * Only accessed from the GUI thread.
+     * Backends must read what they need from it before dispatching work to a native thread.
+     */
+    QPointer<QWindow> m_window;
 };
 
 /* ************************************************************************** */

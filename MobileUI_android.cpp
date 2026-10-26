@@ -21,7 +21,7 @@
  * SOFTWARE.
  */
 
-#include "MobileUI_private.h"
+#include "MobileUI_android.h"
 
 #include <QGuiApplication>
 #include <QScreen>
@@ -30,7 +30,6 @@
 #include <QFuture>
 #include <QDeadlineTimer>
 #include <QPointer>
-#include <QMetaObject>
 #include <QDebug>
 
 #include <QJniObject>
@@ -98,19 +97,7 @@
 
 /* ************************************************************************** */
 
-//! Maximum time the Qt thread waits for a result from the Android main thread.
-static constexpr int s_androidMainThreadTimeoutMs = 100;
-
-/*!
- * \brief Run a runnable on the Android main thread, and wait (for a bounded time) for its result.
- * \param runnable: the code to run, it must only capture by value (it may outlive this call).
- * \return the runnable result, or an invalid QVariant if it did not complete in time.
- *
- * The Android main thread may itself be blocked waiting on the Qt thread,
- * for instance while the activity is paused and its surface destroyed,
- * so an unbounded wait could deadlock both threads.
- */
-static QVariant runOnAndroidMainThreadSync(const std::function<QVariant()> &runnable)
+QVariant AndroidMobileUI::runOnAndroidMainThreadSync(const std::function<QVariant()> &runnable)
 {
     QFuture<QVariant> future = QNativeInterface::QAndroidApplication::runOnAndroidMainThread(
         runnable, QDeadlineTimer(s_androidMainThreadTimeoutMs));
@@ -123,16 +110,6 @@ static QVariant runOnAndroidMainThreadSync(const std::function<QVariant()> &runn
     }
 
     return future.result();
-}
-
-/*!
- * \brief Post a result from the Android main thread back to the thread of its receiver.
- * \param receiver: the object the result is delivered to, nothing is posted if it is gone.
- * \param deliver: the code to run on the receiver thread.
- */
-static void postToReceiver(const QPointer<QObject> &receiver, std::function<void ()> deliver)
-{
-    if (receiver) QMetaObject::invokeMethod(receiver.data(), std::move(deliver), Qt::QueuedConnection);
 }
 
 /*!
@@ -276,7 +253,14 @@ static int dimenHeight(const char *name, int fallbackValue, qreal dpr)
 
 /* ************************************************************************** */
 
-int MobileUIPrivate::getDeviceTheme() const
+AndroidMobileUI::AndroidMobileUI(QObject *parent) : PlatformMobileUI(parent)
+{
+    //
+}
+
+/* ************************************************************************** */
+
+MobileUI::Theme AndroidMobileUI::getDeviceTheme() const
 {
     const QVariant theme = runOnAndroidMainThreadSync([]() -> QVariant {
         QJniObject resources = getAndroidResources();
@@ -291,12 +275,12 @@ int MobileUIPrivate::getDeviceTheme() const
                                              : MobileUI::Theme::Light;
     });
 
-    return theme.isValid() ? theme.toInt() : MobileUI::Theme::Auto;
+    return theme.isValid() ? static_cast<MobileUI::Theme>(theme.toInt()) : MobileUI::Theme::Auto;
 }
 
 /* ************************************************************************** */
 
-void MobileUIPrivate::setColor_statusbar(const QColor &color)
+void AndroidMobileUI::setColor_statusbar(const QColor &color)
 {
     QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() {
         if (QNativeInterface::QAndroidApplication::sdkVersion() < 35)
@@ -313,7 +297,7 @@ void MobileUIPrivate::setColor_statusbar(const QColor &color)
     });
 }
 
-void MobileUIPrivate::setTheme_statusbar(const MobileUI::Theme theme)
+void AndroidMobileUI::setTheme_statusbar(const MobileUI::Theme theme)
 {
     QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() {
         if (QNativeInterface::QAndroidApplication::sdkVersion() >= 30)
@@ -349,7 +333,7 @@ void MobileUIPrivate::setTheme_statusbar(const MobileUI::Theme theme)
 
 /* ************************************************************************** */
 
-void MobileUIPrivate::setColor_navbar(const QColor &color)
+void AndroidMobileUI::setColor_navbar(const QColor &color)
 {
     const bool fullscreenMode = (m_window && m_window->visibility() == QWindow::FullScreen);
 
@@ -383,7 +367,7 @@ void MobileUIPrivate::setColor_navbar(const QColor &color)
     });
 }
 
-void MobileUIPrivate::setTheme_navbar(const MobileUI::Theme theme)
+void AndroidMobileUI::setTheme_navbar(const MobileUI::Theme theme)
 {
     QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() {
         if (QNativeInterface::QAndroidApplication::sdkVersion() >= 30)
@@ -419,18 +403,18 @@ void MobileUIPrivate::setTheme_navbar(const MobileUI::Theme theme)
 
 /* ************************************************************************** */
 
-void MobileUIPrivate::getSafeAreaMetrics(QObject *context, std::function<void (const MobileUISafeAreaMetrics &)> callback) const
+void AndroidMobileUI::refreshSafeAreaMetrics()
 {
     // While the app is not active its surface may be torn down, and the insets are
     // meaningless anyway: they are read again when the app becomes active.
     if (QGuiApplication::applicationState() != Qt::ApplicationActive) return;
 
     // Never wait for the Android main thread here: it may be blocked on the Qt thread
-    // (ex: an input method query), the result is posted back to the Qt thread instead.
-    const QPointer<QObject> receiver(context);
+    // (ex: an input method query), the signal is emitted from the Android main thread instead.
+    const QPointer<AndroidMobileUI> self(this);
     const qreal dpr = devicePixelRatio(m_window);
 
-    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([receiver, callback, dpr]() {
+    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([self, dpr]() {
         MobileUISafeAreaMetrics m;
 
         QJniObject insets = getAndroidRootWindowInsets(); // called just once
@@ -474,39 +458,39 @@ void MobileUIPrivate::getSafeAreaMetrics(QObject *context, std::function<void (c
             }
         }
 
-        postToReceiver(receiver, [callback, m]() { callback(m); });
+        if (self) Q_EMIT self->safeAreaMetricsUpdated(m);
     });
 }
 
 /* ************************************************************************** */
 
-void MobileUIPrivate::getKeyboardHeight(QObject *context, std::function<void (int)> callback) const
+void AndroidMobileUI::refreshKeyboardHeight()
 {
     // WindowInsets.Type.ime() // Added in API level 30
     if (QNativeInterface::QAndroidApplication::sdkVersion() < 30)
     {
-        callback(-1);
+        Q_EMIT keyboardHeightUpdated(-1);
         return;
     }
 
     // Never wait for the Android main thread here: this is called from the input method signals,
     // while the Android main thread may be blocked on the Qt thread for an input method query.
-    const QPointer<QObject> receiver(context);
+    const QPointer<AndroidMobileUI> self(this);
     const qreal dpr = devicePixelRatio(m_window);
 
-    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([receiver, callback, dpr]() {
+    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([self, dpr]() {
         int height = -1;
 
         QJniObject insets = getAndroidRootWindowInsets();
         if (insets.isValid()) height = pxToDip(insetField(insets, "ime", "bottom"), dpr);
 
-        postToReceiver(receiver, [callback, height]() { callback(height); });
+        if (self) Q_EMIT self->keyboardHeightUpdated(height);
     });
 }
 
 /* ************************************************************************** */
 
-int MobileUIPrivate::getScreenBrightness() const
+int AndroidMobileUI::getScreenBrightness() const
 {
     const QVariant brightness = runOnAndroidMainThreadSync([]() -> QVariant {
         // If a brightness override has been set for the current app window, use it.
@@ -547,7 +531,7 @@ int MobileUIPrivate::getScreenBrightness() const
     return brightness.isValid() ? brightness.toInt() : -1;
 }
 
-void MobileUIPrivate::setScreenBrightness(const int value)
+void AndroidMobileUI::setScreenBrightness(const int value)
 {
     QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() {
         QJniObject window = getAndroidWindow();
@@ -571,7 +555,7 @@ void MobileUIPrivate::setScreenBrightness(const int value)
 
 /* ************************************************************************** */
 
-void MobileUIPrivate::setScreenLockOrientation(const MobileUI::ScreenLockOrientation orientation)
+void AndroidMobileUI::setScreenLockOrientation(const MobileUI::ScreenLockOrientation orientation)
 {
     int value = SCREEN_ORIENTATION_UNSPECIFIED;
 
@@ -592,7 +576,7 @@ void MobileUIPrivate::setScreenLockOrientation(const MobileUI::ScreenLockOrienta
     });
 }
 
-void MobileUIPrivate::setScreenAlwaysOn(const bool on)
+void AndroidMobileUI::setScreenAlwaysOn(const bool on)
 {
     QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() {
         QJniObject window = getAndroidWindow();
@@ -605,7 +589,7 @@ void MobileUIPrivate::setScreenAlwaysOn(const bool on)
     });
 }
 
-void MobileUIPrivate::setScreenSecure(const bool on)
+void AndroidMobileUI::setScreenSecure(const bool on)
 {
     QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() {
         QJniObject window = getAndroidWindow();
@@ -620,7 +604,7 @@ void MobileUIPrivate::setScreenSecure(const bool on)
     });
 }
 
-void MobileUIPrivate::setScreenHighRefreshRate(const bool value)
+void AndroidMobileUI::setScreenHighRefreshRate(const bool value)
 {
     QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() {
         QJniObject window = getAndroidWindow();
@@ -730,7 +714,7 @@ static void doVibrate(jint predefinedEffect, jlong oneShotMs)
     }
 }
 
-void MobileUIPrivate::triggerHapticFeedback(const MobileUI::HapticFeedback type)
+void AndroidMobileUI::triggerHapticFeedback(const MobileUI::HapticFeedback type)
 {
     // Android has no notification/selection haptics, so we map each style to
     // the closest predefined effect (or one-shot duration on API 28).
@@ -775,7 +759,7 @@ void MobileUIPrivate::triggerHapticFeedback(const MobileUI::HapticFeedback type)
 
 /* ************************************************************************** */
 
-bool MobileUIPrivate::setTorch(const bool on)
+bool AndroidMobileUI::setTorch(const bool on)
 {
     QJniObject activity = QNativeInterface::QAndroidApplication::context();
     if (!activity.isValid()) return false;
@@ -837,7 +821,7 @@ bool MobileUIPrivate::setTorch(const bool on)
 
 /* ************************************************************************** */
 
-void MobileUIPrivate::backToHomeScreen()
+void AndroidMobileUI::backToHomeScreen()
 {
     QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() {
         QJniObject activity = QNativeInterface::QAndroidApplication::context();

@@ -21,7 +21,7 @@
  * SOFTWARE.
  */
 
-#include "MobileUI_private.h"
+#include "MobileUI_ios.h"
 
 #include <QGuiApplication>
 #include <QScreen>
@@ -99,7 +99,14 @@ static void updatePreferredStatusBarStyle(const MobileUI::Theme theme)
 
 /* ************************************************************************** */
 
-int MobileUIPrivate::getDeviceTheme() const
+IosMobileUI::IosMobileUI(QObject *parent) : PlatformMobileUI(parent)
+{
+    //
+}
+
+/* ************************************************************************** */
+
+MobileUI::Theme IosMobileUI::getDeviceTheme() const
 {
     UIWindow *keyWindow = activeKeyWindow();
     if (keyWindow.rootViewController.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark)
@@ -110,38 +117,29 @@ int MobileUIPrivate::getDeviceTheme() const
     return MobileUI::Theme::Light;
 }
 
-void MobileUIPrivate::setColor_statusbar(const QColor &color)
-{
-    // iOS has no separate status bar background color; only the icon style
-    // (light/dark content) can be controlled, through setTheme_statusbar().
-    Q_UNUSED(color)
-}
-
-void MobileUIPrivate::setTheme_statusbar(const MobileUI::Theme theme)
+void IosMobileUI::setTheme_statusbar(const MobileUI::Theme theme)
 {
     updatePreferredStatusBarStyle(theme);
 }
 
 /* ************************************************************************** */
 
-void MobileUIPrivate::setColor_navbar(const QColor &color)
+void IosMobileUI::refreshSafeAreaMetrics()
 {
-    Q_UNUSED(color)
-}
-
-void MobileUIPrivate::setTheme_navbar(const MobileUI::Theme theme)
-{
-    Q_UNUSED(theme)
-}
-
-/* ************************************************************************** */
-
-void MobileUIPrivate::getSafeAreaMetrics(QObject *context,
-                                         std::function<void (const MobileUISafeAreaMetrics &)> callback) const
-{
-    Q_UNUSED(context)
-
     MobileUISafeAreaMetrics metrics;
+
+    // iOS without "maximized geometry" has no available safe areas
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    const bool maximizedHint = (m_window && (m_window->flags() & Qt::ExpandedClientAreaHint));
+#else
+    const bool maximizedHint = (m_window && (m_window->flags() & Qt::MaximizeUsingFullscreenGeometryHint));
+#endif
+
+    if (!maximizedHint)
+    {
+        Q_EMIT safeAreaMetricsUpdated(metrics);
+        return;
+    }
 
     UIWindowScene *windowScene = activeWindowScene();
     if (windowScene)
@@ -160,25 +158,19 @@ void MobileUIPrivate::getSafeAreaMetrics(QObject *context,
         metrics.bottom = static_cast<int>(std::lround(insets.bottom));
     }
 
-    callback(metrics);
+    Q_EMIT safeAreaMetricsUpdated(metrics);
 }
 
 /* ************************************************************************** */
 
-void MobileUIPrivate::getKeyboardHeight(QObject *context, std::function<void (int)> callback) const
-{
-    Q_UNUSED(context)
-    callback(-1);
-}
-
-int MobileUIPrivate::getScreenBrightness() const
+int IosMobileUI::getScreenBrightness() const
 {
     return static_cast<int>(std::lround([UIScreen mainScreen].brightness * 100.f));
 }
 
 /* ************************************************************************** */
 
-void MobileUIPrivate::setScreenBrightness(const int value)
+void IosMobileUI::setScreenBrightness(const int value)
 {
     // iOS brightness is system-wide with no per-app override to release,
     // so a negative value is a no-op (there is nothing to hand back).
@@ -230,7 +222,7 @@ static void installOrientationHook(UIViewController *viewController)
     class_replaceMethod(cls, sel, hook, method_getTypeEncoding(method));
 }
 
-void MobileUIPrivate::setScreenLockOrientation(const MobileUI::ScreenLockOrientation orientation)
+void IosMobileUI::setScreenLockOrientation(const MobileUI::ScreenLockOrientation orientation)
 {
     UIWindowScene *windowScene = activeWindowScene();
     UIViewController *rootVC = windowScene.keyWindow.rootViewController;
@@ -281,7 +273,7 @@ void MobileUIPrivate::setScreenLockOrientation(const MobileUI::ScreenLockOrienta
 
 /* ************************************************************************** */
 
-void MobileUIPrivate::setScreenAlwaysOn(const bool on)
+void IosMobileUI::setScreenAlwaysOn(const bool on)
 {
     if (on)
     {
@@ -293,13 +285,13 @@ void MobileUIPrivate::setScreenAlwaysOn(const bool on)
     }
 }
 
-void MobileUIPrivate::setScreenHighRefreshRate(const bool value)
+void IosMobileUI::setScreenHighRefreshRate(const bool value)
 {
     qDebug() << "iOS has no runtime refresh-rate switch. Use the application Info.plist instead.";
     Q_UNUSED(value)
 }
 
-void MobileUIPrivate::setScreenSecure(const bool on)
+void IosMobileUI::setScreenSecure(const bool on)
 {
     qWarning() << "iOS has no FLAG_SECURE implementation.";
     Q_UNUSED(on)
@@ -307,7 +299,7 @@ void MobileUIPrivate::setScreenSecure(const bool on)
 
 /* ************************************************************************** */
 
-void MobileUIPrivate::triggerHapticFeedback(const MobileUI::HapticFeedback type)
+void IosMobileUI::triggerHapticFeedback(const MobileUI::HapticFeedback type)
 {
     switch (type)
     {
@@ -348,7 +340,7 @@ void MobileUIPrivate::triggerHapticFeedback(const MobileUI::HapticFeedback type)
 
 /* ************************************************************************** */
 
-bool MobileUIPrivate::setTorch(const bool on)
+bool IosMobileUI::setTorch(const bool on)
 {
     AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
     if (!device || !device.hasTorch || !device.isTorchAvailable) return false;
@@ -360,13 +352,6 @@ bool MobileUIPrivate::setTorch(const bool on)
     [device unlockForConfiguration];
 
     return true;
-}
-
-/* ************************************************************************** */
-
-void MobileUIPrivate::backToHomeScreen()
-{
-    return;
 }
 
 /* ************************************************************************** */

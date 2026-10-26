@@ -22,7 +22,14 @@
  */
 
 #include "MobileUI.h"
+
+#if defined(Q_OS_IOS)
+#include "MobileUI_ios.h"
+#elif defined(Q_OS_ANDROID)
+#include "MobileUI_android.h"
+#else
 #include "MobileUI_private.h"
+#endif
 
 #include <QGuiApplication>
 #include <QStyleHints>
@@ -53,14 +60,30 @@ MobileUI *MobileUI::create(QQmlEngine *, QJSEngine *)
 
 MobileUI::MobileUI(QObject *parent) : QObject(parent)
 {
-    d = std::make_unique<MobileUIPrivate>();
+#if defined(Q_OS_IOS)
+    m_platform = new IosMobileUI(this);
+#elif defined(Q_OS_ANDROID)
+    m_platform = new AndroidMobileUI(this);
+#else
+    m_platform = new PlatformMobileUI(this);
+#endif
+
+    // The backend may emit these from a native thread, the connections are then queued.
+    connect(m_platform, &PlatformMobileUI::safeAreaMetricsUpdated, this, &MobileUI::applySafeAreas);
+    connect(m_platform, &PlatformMobileUI::keyboardHeightUpdated, this, &MobileUI::applyKeyboardHeight);
 
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
     // Track the on-screen keyboard height through Qt's input method (cross-platform).
+    // Important caveat:
+    // This is driven by Qt's input-method signals (keyboardRectangleChanged / visibleChanged)
+    // Implementing a real WindowInsets(Animation) native listener on Android requires
+    // a Java/Kotlin helper class, which is... Too heavy...
+    // In practice Qt fires these signals when the keyboard shows/hides, which is
+    // enough for everything except tracking the keyboard's slide-in/out per frame animation.
     if (QInputMethod *im = qApp->inputMethod())
     {
-        connect(im, &QInputMethod::keyboardRectangleChanged, this, &MobileUI::refreshKeyboardHeight);
-        connect(im, &QInputMethod::visibleChanged, this, &MobileUI::refreshKeyboardHeight);
+        connect(im, &QInputMethod::keyboardRectangleChanged, m_platform, &PlatformMobileUI::refreshKeyboardHeight);
+        connect(im, &QInputMethod::visibleChanged, m_platform, &PlatformMobileUI::refreshKeyboardHeight);
     }
 
     // Set up the retry timers used by refreshMobileUI()
@@ -98,8 +121,6 @@ MobileUI::MobileUI(QObject *parent) : QObject(parent)
     });
 #endif
 }
-
-MobileUI::~MobileUI() = default;
 
 /* ************************************************************************** */
 
@@ -155,7 +176,7 @@ bool MobileUI::refreshWindow()
     if (!isApplicationWindow(window)) window = nullptr;
 
     // No focus window while the application is in the background, keep tracking the current one
-    if (!window) window = d->m_window;
+    if (!window) window = m_platform->getWindow();
 
     if (!window)
     {
@@ -170,10 +191,10 @@ bool MobileUI::refreshWindow()
         }
     }
 
-    if (window == d->m_window) return false;
+    if (window == m_platform->getWindow()) return false;
 
     QObject::disconnect(m_windowVisibilityConnection);
-    d->m_window = window;
+    m_platform->setWindow(window);
 
     if (window)
     {
@@ -208,7 +229,7 @@ void MobileUI::refreshMobileUI()
 
 void MobileUI::refreshDeviceTheme()
 {
-    const MobileUI::Theme theme = static_cast<MobileUI::Theme>(d->getDeviceTheme());
+    const MobileUI::Theme theme = m_platform->getDeviceTheme();
     if (theme == MobileUI::Auto) return; // could not be read, keep the current one
 
     if (theme != m_osTheme)
@@ -221,21 +242,21 @@ void MobileUI::refreshDeviceTheme()
 void MobileUI::refreshSystemBars()
 {
     // colors
-    if (m_statusbarColor.isValid()) d->setColor_statusbar(m_statusbarColor);
-    if (m_navbarColor.isValid()) d->setColor_navbar(m_navbarColor);
+    if (m_statusbarColor.isValid()) m_platform->setColor_statusbar(m_statusbarColor);
+    if (m_navbarColor.isValid()) m_platform->setColor_navbar(m_navbarColor);
 
     // themes
-    if (m_statusbarTheme > MobileUI::Auto) d->setTheme_statusbar(m_statusbarTheme);
-    else if (m_statusbarThemeSet > MobileUI::Auto) d->setTheme_statusbar(m_statusbarThemeSet);
-    if (m_navbarTheme > MobileUI::Auto) d->setTheme_navbar(m_navbarTheme);
-    else if (m_navbarThemeSet > MobileUI::Auto) d->setTheme_navbar(m_navbarThemeSet);
+    if (m_statusbarTheme > MobileUI::Auto) m_platform->setTheme_statusbar(m_statusbarTheme);
+    else if (m_statusbarThemeSet > MobileUI::Auto) m_platform->setTheme_statusbar(m_statusbarThemeSet);
+    if (m_navbarTheme > MobileUI::Auto) m_platform->setTheme_navbar(m_navbarTheme);
+    else if (m_navbarThemeSet > MobileUI::Auto) m_platform->setTheme_navbar(m_navbarThemeSet);
 }
 
 void MobileUI::refreshScreenOrientation()
 {
     if (m_screenOrientation != MobileUI::Unlocked)
     {
-        d->setScreenLockOrientation(m_screenOrientation);
+        m_platform->setScreenLockOrientation(m_screenOrientation);
     }
 }
 
@@ -255,7 +276,7 @@ void MobileUI::setStatusbarColor(const QColor &color)
 
     // Re-apply anyway, and battle with the OS fighting us...
     m_statusbarColor = color;
-    d->setColor_statusbar(color);
+    m_platform->setColor_statusbar(color);
 
     // In "auto" mode, the theme follows the reference color, so re-resolve it.
     setStatusbarTheme_fromColor_refresh();
@@ -307,7 +328,7 @@ void MobileUI::setStatusbarTheme(const MobileUI::Theme theme)
         m_statusbarTheme = m_statusbarThemeSet = theme;
 
         // Set & apply the new theme
-        d->setTheme_statusbar(m_statusbarTheme);
+        m_platform->setTheme_statusbar(m_statusbarTheme);
     }
     else // if (theme == MobileUI::Auto)
     {
@@ -342,7 +363,7 @@ void MobileUI::setStatusbarTheme_fromColor(const QColor &color)
     if (theme > MobileUI::Auto && theme != m_statusbarThemeSet)
     {
         m_statusbarThemeSet = theme;
-        d->setTheme_statusbar(m_statusbarThemeSet);
+        m_platform->setTheme_statusbar(m_statusbarThemeSet);
         Q_EMIT statusbarUpdated();
     }
 }
@@ -365,7 +386,7 @@ void MobileUI::setStatusbarTheme_fromColor_refresh()
         if (m_osTheme != m_statusbarThemeSet)
         {
             m_statusbarThemeSet = m_osTheme;
-            d->setTheme_statusbar(m_statusbarThemeSet);
+            m_platform->setTheme_statusbar(m_statusbarThemeSet);
             Q_EMIT statusbarUpdated();
         }
     }
@@ -387,7 +408,7 @@ void MobileUI::setNavbarColor(const QColor &color)
 
     // We re-apply anyway, and battle with the OS fighting us...
     m_navbarColor = color;
-    d->setColor_navbar(color);
+    m_platform->setColor_navbar(color);
 
     // In "auto" mode, the theme follows the reference color, so re-resolve it.
     setNavbarTheme_fromColor_refresh();
@@ -439,7 +460,7 @@ void MobileUI::setNavbarTheme(const MobileUI::Theme theme)
         m_navbarTheme = m_navbarThemeSet = theme;
 
         // Set & apply the new theme
-        d->setTheme_navbar(m_navbarTheme);
+        m_platform->setTheme_navbar(m_navbarTheme);
     }
     else // if (theme == MobileUI::Auto)
     {
@@ -474,7 +495,7 @@ void MobileUI::setNavbarTheme_fromColor(const QColor &color)
     if (theme > MobileUI::Auto && theme != m_navbarThemeSet)
     {
         m_navbarThemeSet = theme;
-        d->setTheme_navbar(m_navbarThemeSet);
+        m_platform->setTheme_navbar(m_navbarThemeSet);
         Q_EMIT navbarUpdated();
     }
 }
@@ -497,7 +518,7 @@ void MobileUI::setNavbarTheme_fromColor_refresh()
         if (m_osTheme != m_navbarThemeSet)
         {
             m_navbarThemeSet = m_osTheme;
-            d->setTheme_navbar(m_navbarThemeSet);
+            m_platform->setTheme_navbar(m_navbarThemeSet);
             Q_EMIT navbarUpdated();
         }
     }
@@ -507,7 +528,7 @@ void MobileUI::setNavbarTheme_fromColor_refresh()
 
 void MobileUI::refreshSafeAreas()
 {
-    d->getSafeAreaMetrics(this, [this](const MobileUISafeAreaMetrics &m) { applySafeAreas(m); });
+    m_platform->refreshSafeAreaMetrics();
 }
 
 void MobileUI::applySafeAreas(const MobileUISafeAreaMetrics &m)
@@ -515,7 +536,7 @@ void MobileUI::applySafeAreas(const MobileUISafeAreaMetrics &m)
     int statusbar = m.statusbarHeight, navbar = m.navbarHeight;
     int top = m.top, left = m.left, right = m.right, bottom = m.bottom;
 
-    const QWindow *window = d->m_window;
+    const QWindow *window = m_platform->getWindow();
     const bool fullscreenMode = (window && window->visibility() == QWindow::FullScreen);
 
     // When the window is in "full screen" mode, the system bars are not shown
@@ -524,25 +545,6 @@ void MobileUI::applySafeAreas(const MobileUISafeAreaMetrics &m)
         statusbar = 0;
         navbar = 0;
     }
-
-    // iOS without "maximized geometry" has no available safe areas
-#if defined (Q_OS_IOS)
-#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
-    const bool maximizedHint = (window && (window->flags() & Qt::ExpandedClientAreaHint));
-#else
-    const bool maximizedHint = (window && (window->flags() & Qt::MaximizeUsingFullscreenGeometryHint));
-#endif
-
-    if (!maximizedHint)
-    {
-        statusbar = 0;
-        navbar = 0;
-        top = 0;
-        left = 0;
-        right = 0;
-        bottom = 0;
-    }
-#endif
 
     // Notify the UI safeAreas have changed, if needed
     if (statusbar != m_statusbarHeight || navbar != m_navbarHeight ||
@@ -561,18 +563,6 @@ void MobileUI::applySafeAreas(const MobileUISafeAreaMetrics &m)
 }
 
 /* ************************************************************************** */
-
-void MobileUI::refreshKeyboardHeight()
-{
-    // Important caveat:
-    // This is driven by Qt's input-method signals (keyboardRectangleChanged / visibleChanged)
-    // Implementing a real WindowInsets(Animation) native listener on Android requires
-    // a Java/Kotlin helper class, which is... Too heavy...
-    // In practice Qt fires these signals when the keyboard shows/hides, which is
-    // enough for everything except tracking the keyboard's slide-in/out per frame animation.
-
-    d->getKeyboardHeight(this, [this](int height) { applyKeyboardHeight(height); });
-}
 
 void MobileUI::applyKeyboardHeight(int height)
 {
@@ -594,7 +584,7 @@ void MobileUI::applyKeyboardHeight(int height)
 
 int MobileUI::getScreenBrightness() const
 {
-    return d->getScreenBrightness();
+    return m_platform->getScreenBrightness();
 }
 
 void MobileUI::setScreenBrightness(const int value)
@@ -603,7 +593,7 @@ void MobileUI::setScreenBrightness(const int value)
 
     // We re-apply, the OS might have changed that on its own
     m_screenBrightness = value;
-    d->setScreenBrightness(value);
+    m_platform->setScreenBrightness(value);
 
     if (changed) Q_EMIT screenUpdated();
 }
@@ -627,7 +617,7 @@ void MobileUI::setScreenLockOrientation(const MobileUI::ScreenLockOrientation or
 
     // We re-apply anyway, the OS might have changed that on its own
     m_screenOrientation = orientation;
-    d->setScreenLockOrientation(orientation);
+    m_platform->setScreenLockOrientation(orientation);
 
     // Forcing the screen orientation does not emit QScreen::orientationChanged,
     // so we refresh the safe areas ourselves
@@ -649,7 +639,7 @@ void MobileUI::setScreenAlwaysOn(const bool value)
 
     // We re-apply, the OS might have changed that on its own
     m_screenAlwaysOn = value;
-    d->setScreenAlwaysOn(value);
+    m_platform->setScreenAlwaysOn(value);
 
     if (changed) Q_EMIT screenUpdated();
 }
@@ -661,7 +651,7 @@ void MobileUI::setScreenHighRefreshRate(const bool value)
     const bool changed = (value != m_screenHighRefreshRate);
 
     m_screenHighRefreshRate = value;
-    d->setScreenHighRefreshRate(value);
+    m_platform->setScreenHighRefreshRate(value);
 
     if (changed) Q_EMIT screenUpdated();
 }
@@ -673,7 +663,7 @@ void MobileUI::setScreenSecure(const bool value)
     const bool changed = (value != m_screenSecure);
 
     m_screenSecure = value;
-    d->setScreenSecure(value);
+    m_platform->setScreenSecure(value);
 
     if (changed) Q_EMIT screenUpdated();
 }
@@ -682,18 +672,18 @@ void MobileUI::setScreenSecure(const bool value)
 
 void MobileUI::hapticFeedback(const MobileUI::HapticFeedback type)
 {
-    d->triggerHapticFeedback(type);
+    m_platform->triggerHapticFeedback(type);
 }
 void MobileUI::vibrate(const MobileUI::HapticFeedback type)
 {
-    d->triggerHapticFeedback(type);
+    m_platform->triggerHapticFeedback(type);
 }
 
 /* ************************************************************************** */
 
 void MobileUI::setTorchEnabled(const bool on)
 {
-    if (d->setTorch(on))
+    if (m_platform->setTorch(on))
     {
         if (on != m_torchEnabled)
         {
@@ -707,7 +697,7 @@ void MobileUI::setTorchEnabled(const bool on)
 
 void MobileUI::backToHomeScreen()
 {
-    d->backToHomeScreen();
+    m_platform->backToHomeScreen();
 }
 
 /* ************************************************************************** */

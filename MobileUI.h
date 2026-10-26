@@ -30,12 +30,10 @@
 #include <QColor>
 #include <QTimer>
 
-#include <memory>
-
 class QQmlEngine;
 class QJSEngine;
 
-class MobileUIPrivate;
+class PlatformMobileUI;
 struct MobileUISafeAreaMetrics;
 
 /* ************************************************************************** */
@@ -657,9 +655,6 @@ private:
     //! Connection to the tracked window visibilityChanged() signal.
     QMetaObject::Connection m_windowVisibilityConnection;
 
-    //! Request the on-screen keyboard height from the backend, applied by applyKeyboardHeight().
-    void refreshKeyboardHeight();
-
     /*!
      * \brief Store the on-screen keyboard height, and notify on change.
      * \param height: the backend height, or -1 to fall back to Qt's input method.
@@ -670,8 +665,7 @@ private:
      * \brief Store the system bar sizes and safe areas read by the backend, and notify on change.
      * \param m: the metrics read by the backend.
      *
-     * The system bars are ignored in full screen mode,
-     * and every safe area is ignored on iOS without a maximized geometry hint.
+     * The system bars are ignored in full screen mode.
      */
     void applySafeAreas(const MobileUISafeAreaMetrics &m);
 
@@ -701,12 +695,11 @@ private:
     QTimer m_retryTimers[4];
     const int m_retryDelays[4] = {66, 256, 512, 1024};
 
-    //! Per-platform backend.
-    std::unique_ptr<MobileUIPrivate> d;
+    PlatformMobileUI *m_platform = nullptr;         //!< Per-platform backend
 
     // Singleton
     explicit MobileUI(QObject *parent = nullptr);
-    ~MobileUI() override;
+    ~MobileUI() override = default;
 };
 
 /* ************************************************************************** */
