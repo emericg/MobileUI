@@ -114,7 +114,7 @@ Q_SIGNALS:
     void statusbarUpdated();        //!< Emitted when a status bar color or theme is set.
     void navbarUpdated();           //!< Emitted when a navigation bar color or theme is set.
     void keyboardUpdated();         //!< Emitted when the on-screen keyboard height changes (shown, hidden or resized).
-    void safeAreaUpdated();         //!< Emitted when the system bar heights or the screen safe areas are changed (by or rotation or some other reason).
+    void safeAreaUpdated();         //!< Emitted when the system bar heights or the screen safe areas are changed (by a rotation or some other reason).
     void screenUpdated();           //!< Emitted when a screen related property (always-on, orientation, secure, refresh rate) is set.
     void brightnessUpdated();       //!< Emitted when the screen brightness is set.
     void torchUpdated();            //!< Emitted when the torch (camera flash LED) state changes.
@@ -140,7 +140,7 @@ public:
     // Enums ///////////////////////////////////////////////////////////////////
 
     enum Theme {
-        Auto  = -1, //!< Derive the bar theme from its reference color, or leave it to the OS if none is set.
+        Auto  = -1, //!< Derive the bar theme from its reference color, or follow the device theme if none is set.
         Light =  0, //!< Light application theme, usually light background and dark texts.
         Dark  =  1, //!< Dark application theme, usually dark background and light texts.
     };
@@ -260,11 +260,11 @@ public:
      * \brief Set the status bar foreground theme (icons/text contrast).
      * \param theme: see MobileUI::Theme enum (Light, Dark, or Auto).
      *
-     * If Auto, the theme is derived from the reference color if available,
-     * or next time a color is set.
+     * If Auto, the theme is derived from the reference color (content color first, then bar color),
+     * or follows the device theme if none is usable.
      *
      * The OS may reset the theme on visibility/orientation changes, so MobileUI
-     * will re-applies it automatically.
+     * re-applies it automatically.
      */
     void setStatusbarTheme(const MobileUI::Theme theme);
 
@@ -323,11 +323,11 @@ public:
      * \param theme: see MobileUI::Theme enum (Light, Dark, or Auto).
      * \note Android only (iOS has no navigation bar).
      *
-     * If Auto, the theme is derived from the reference color if available,
-     * or next time a color is set.
+     * If Auto, the theme is derived from the reference color (content color first, then bar color),
+     * or follows the device theme if none is usable.
      *
      * The OS may reset the theme on visibility/orientation changes, so MobileUI
-     * will re-applies it automatically.
+     * re-applies it automatically.
      */
     void setNavbarTheme(const MobileUI::Theme theme);
 
@@ -355,7 +355,7 @@ public:
 
     /*!
      * \brief Get the status bar height.
-     * \return the status bar height in pixels, or 0 when it is not visible (full screen mode).
+     * \return the status bar height in device-independent pixels, or 0 when it is not visible (full screen mode).
      *
      * The status bar is always at the top of the screen when visible.
      */
@@ -363,7 +363,7 @@ public:
 
     /*!
      * \brief Get the navigation bar height.
-     * \return the navigation bar height in pixels, or 0 when it is not visible (full screen mode).
+     * \return the navigation bar height in device-independent pixels, or 0 when it is not visible (full screen mode).
      *
      * The navigation bar is usually at the bottom of the screen. When the device
      * is rotated and the bar moves to the left/right edge, this returns 0 and
@@ -373,7 +373,7 @@ public:
 
     /*!
      * \brief Get the top screen safe area inset.
-     * \return the top inset in pixels.
+     * \return the top inset in device-independent pixels.
      *
      * Integrates the status bar height when the status bar is visible.
      */
@@ -381,19 +381,19 @@ public:
 
     /*!
      * \brief Get the left screen safe area inset.
-     * \return the left inset in pixels.
+     * \return the left inset in device-independent pixels.
      */
     int getSafeAreaLeft() const { return m_safeAreas.left; }
 
     /*!
      * \brief Get the right screen safe area inset.
-     * \return the right inset in pixels.
+     * \return the right inset in device-independent pixels.
      */
     int getSafeAreaRight() const { return m_safeAreas.right; }
 
     /*!
      * \brief Get the bottom screen safe area inset.
-     * \return the bottom inset in pixels.
+     * \return the bottom inset in device-independent pixels.
      *
      * Integrates the navigation bar height when the navigation bar is visible
      * at the bottom of the screen.
@@ -521,7 +521,7 @@ public:
     // Haptic feedbacks ////////////////////////////////////////////////////////
 
     /*!
-     * \brief Haptic feedback styles that can be triggered through vibrate().
+     * \brief Haptic feedback styles that can be triggered through hapticFeedback().
      *
      * These mirror the iOS feedback generators (impact / notification / selection).
      * Android has no equivalent vocabulary, so each style is mapped to the closest
@@ -547,6 +547,8 @@ public:
      * \note On Android 10 and older the "android.permission.VIBRATE" must be added to the manifest.
      */
     Q_INVOKABLE void hapticFeedback(const MobileUI::HapticFeedback type = MobileUI::HapticLight);
+
+    //! Alias of hapticFeedback().
     Q_INVOKABLE void vibrate(const MobileUI::HapticFeedback type = MobileUI::HapticLight);
 
     // Flash LED ///////////////////////////////////////////////////////////////
@@ -573,7 +575,7 @@ public:
 
     /*!
      * \brief Get the height of the on-screen (virtual) keyboard.
-     * \return the keyboard height in pixels, or 0 when the keyboard is hidden.
+     * \return the keyboard height in device-independent pixels, or 0 when the keyboard is hidden.
      *
      * Useful to reserve room / scroll content into view while typing.
      * The value tracks the keyboard as it is shown, hidden or resized.

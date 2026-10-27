@@ -150,6 +150,30 @@ int main() {
 }
 ```
 
+### Quickstart
+
+> TLDR
+
+- Include `MobileUI`
+- Use a regular `Window` and not an ApplicationWindow
+- Set `flags: Qt.Window | Qt.MaximizeUsingFullscreenGeometryHint`
+- Use the `MobileUI_dispatcher` and just set statusbarContentColor and navbarContentColor
+
+```qml
+import QtQuick
+import MobileUI
+
+// Use a regular Window and not an ApplicationWindow, or you'll get Qt's inferior safe area implementation!
+Window {
+    flags: Qt.Window | Qt.MaximizeUsingFullscreenGeometryHint
+
+    MobileUI_dispatcher {
+        statusbarContentColor: "grey"
+        navbarContentColor: "grey"
+    }
+}
+```
+
 
 ## Documentation
 
@@ -171,7 +195,7 @@ Window {
 - Available geometry is fullscreen - system bars height.
 - No (real) need to handle safe areas.
 
-That is was default mode on Android, but it has been deprecated on Android 15 (API 35). You should NOT use this mode.
+That was the default mode on Android, but it has been deprecated on Android 15 (API 35). You should NOT use this mode.
 
 #### "Regular with transparent bars" / "edge to edge" mode
 
@@ -184,10 +208,10 @@ Window {
 
 - The status bar is transparent on iOS, and you can choose the theme. Your application can draw a bar "manually" to visualize it.
 - The status bar is transparent on Android, and you can choose the theme. Your application can draw a bar "manually" to visualize it, or force a system bar color (it will be drawn above everyting).
-- The navigation bar is transparent on Android, and you can choose the theme. On Android 15+ (API 35+) forcing a navigation bar color has no effect (the call is a no-op), as that would conflict with the mandatory edge-to-edge mode. On older API levels the color is still applied through a translucent flag.
+- The navigation bar is transparent on Android, and you can choose the theme. When edge-to-edge is enforced (Android 15+ for applications targeting API 35+), forcing a navigation bar color has no effect, check `MobileUI.systemBarColorsSupported`.
 - Available geometry is the full screen, including what's behind system bars.
 
-That is the default mode on iOS. This is the mandatory default on Android 15+ (API 35+).
+That is the default mode on iOS. This is the mandatory default on Android 15+ for applications targeting API 35+.
 
 See Android best practices: https://developer.android.com/design/ui/mobile/guides/foundations/system-bars
 
@@ -208,6 +232,12 @@ Window {
 
 ### Setting colors and theme
 
+> systemBarColorsSupported
+
+Read-only, tells whether the system bar background colors (`statusbarColor` and `navbarColor`) have any visible effect.  
+It is `false` on iOS (no system bar colors), on desktop, and on Android when edge-to-edge is enforced (Android 15+ for applications targeting API 35+, unless opted out).  
+When `false`, paint your own content behind the system bars, and use `statusbarContentColor` / `navbarContentColor` to drive their themes.
+
 > statusbarColor
 
 Set the status bar color (if available).
@@ -217,7 +247,7 @@ This is a QColor, so you can use a hexadecimal value `"#fff"` or even a named co
 By default the theme is `Auto`, so setting a color also updates the derived theme (evaluated from whether the bar color is perceived as light or dark). Set an explicit theme to override that behavior.
 
 > [!IMPORTANT]
-> The status bar color is only honored up to **Android 14 (API 34)**. On **Android 15+ (API 35+)** the platform `setStatusBarColor()` is deprecated and turned into a no-op: edge-to-edge is mandatory, the bar stays transparent, and setting `statusbarColor` has no effect. Paint your own background / content behind the (now transparent) bar instead — see the "edge to edge" window mode. The icon contrast (`statusbarTheme`) keeps working on every supported version.
+> The status bar color is ignored when edge-to-edge is enforced: on **Android 15+ (API 35+)** for applications targeting API 35+, the platform `setStatusBarColor()` is deprecated and turned into a no-op (unless the application opts out with the `windowOptOutEdgeToEdgeEnforcement` theme attribute, honored when targeting API 35 only). Check `MobileUI.systemBarColorsSupported`, and when it is `false` paint your own background / content behind the (now transparent) bar instead — see the "edge to edge" window mode. The icon contrast (`statusbarTheme`) keeps working on every supported version.
 
 > statusbarContentColor
 
@@ -259,7 +289,7 @@ The color is barely visible under **gesture navigation**: the system keeps the g
 By default the theme is `Auto`, so setting a color also updates the derived theme. Set an explicit theme to override that behavior.
 
 > [!IMPORTANT]
-> The navigation bar color is only honored up to **Android 14 (API 34)**. On **Android 15+ (API 35+)** the platform `setNavigationBarColor()` is deprecated and turned into a no-op: edge-to-edge is mandatory, the bar stays transparent, and setting `navbarColor` has no effect. Paint your own background / content behind the (transparent) bar instead — see the "edge to edge" window mode. The icon contrast (`navbarTheme`) keeps working on every supported version.
+> The navigation bar color is ignored when edge-to-edge is enforced: on **Android 15+ (API 35+)** for applications targeting API 35+, the platform `setNavigationBarColor()` is deprecated and turned into a no-op (unless the application opts out, see `statusbarColor`). Check `MobileUI.systemBarColorsSupported`, and when it is `false` paint your own background / content behind the (transparent) bar instead — see the "edge to edge" window mode. The icon contrast (`navbarTheme`) keeps working on every supported version.
 
 > navbarContentColor
 
@@ -354,6 +384,8 @@ Set screen brightness for the currently running application (on Android) or syst
 
 Brightness is expressed from 0 to 100. Reading it returns -1 when brightness is unavailable.
 
+Reading it returns the value set by the application, or if none is set, the OS wide brightness. The OS wide brightness is read asynchronously (at startup, and when the application becomes active again), so it is -1 until that first read completes.
+
 ```qml
 Slider {
     from: 0
@@ -363,7 +395,7 @@ Slider {
 }
 ```
 
-Set a negative value to release the override and hand brightness control back to the system. On Android this restores the OS-managed brightness; on iOS there is no per-app override so it does nothing.
+Set a negative value to release the override and hand brightness control back to the system. On Android this restores the OS-managed brightness. On iOS the brightness is system wide, so the brightness saved before the first change is restored. On iOS the system brightness is also restored while the application is not active, and the application brightness is re-applied once it is active again.
 
 ```qml
 MobileUI.screenBrightness = -1
@@ -488,6 +520,8 @@ MobileUI.torchEnabled = true
 ```
 
 `torchEnabled` reflects the state actually applied: on a device without a rear flash the request is silently ignored and the property stays `false`.
+
+On iOS the state is read back when the application becomes active again, to catch changes made outside of the application. Android has no API to read the torch state back, so changes made outside of the application (ex: from the quick settings) are not reflected.
 
 On Android no permission is required, the `CAMERA` permission is *not* needed to use `setTorchMode()`.
 

@@ -112,6 +112,7 @@ public:
         }
     }
 
+    //! Tell whether the system bar background colors can be set (see MobileUI::getSystemBarColorsSupported()).
     virtual bool getSystemBarColorsSupported() const { return false; }
 
     virtual void setColor_statusbar(const QColor &color) { Q_UNUSED(color) }
