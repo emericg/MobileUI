@@ -30,11 +30,12 @@
 #include <QColor>
 #include <QTimer>
 
+#include <tuple>
+
 class QQmlEngine;
 class QJSEngine;
 
 class PlatformMobileUI;
-struct MobileUISafeAreaMetrics;
 
 /* ************************************************************************** */
 
@@ -76,6 +77,8 @@ class MobileUI : public QObject
     Q_PROPERTY(bool isTablet READ isDeviceTablet CONSTANT FINAL)
 
     Q_PROPERTY(Theme deviceTheme READ getDeviceTheme NOTIFY deviceThemeUpdated FINAL)
+
+    Q_PROPERTY(bool systemBarColorsSupported READ getSystemBarColorsSupported CONSTANT FINAL)
 
     Q_PROPERTY(QColor statusbarColor READ getStatusbarColor WRITE setStatusbarColor NOTIFY statusbarUpdated FINAL)
     Q_PROPERTY(QColor statusbarContentColor READ getStatusbarContentColor WRITE setStatusbarContentColor NOTIFY statusbarUpdated FINAL)
@@ -189,6 +192,22 @@ public:
 
     // System bars /////////////////////////////////////////////////////////////
 
+    /*!
+     * \brief Tell whether the system bar background colors can be set.
+     * \return true if setStatusbarColor() and setNavbarColor() have a visible effect.
+     *
+     * - On Android, false when edge-to-edge is enforced: on Android 15+ for applications
+     *   targeting API level 35+, unless opted out (Android 15 only, see the
+     *   windowOptOutEdgeToEdgeEnforcement theme attribute, ignored when targeting API level 36+).
+     * - On iOS, always false (iOS has no notion of system bar colors).
+     * - On desktop platforms, always false.
+     *
+     * When false, the application should paint its own content behind the system bars,
+     * and use setStatusbarContentColor() / setNavbarContentColor() to drive their themes.
+     * The value is computed once at startup.
+     */
+    bool getSystemBarColorsSupported() const { return m_systemBarColorsSupported; }
+
     // Status bar
 
     /*!
@@ -197,12 +216,14 @@ public:
      * \note Android only (iOS has no notion of a status bar color).
      * \note This is the value previously passed to setStatusbarColor(), not a value read back from the OS.
      */
-    QColor getStatusbarColor() const;
+    QColor getStatusbarColor() const { return m_statusbar.color; }
 
     /*!
      * \brief Set the status bar background color.
      * \param color: the desired status bar color ("transparent" is ok, invalid colors are ignored).
      * \note Android only (iOS has no notion of a status bar color).
+     * \note Ignored when getSystemBarColorsSupported() is false (ex: Android 15+ with edge-to-edge enforced),
+     *       paint behind the bar instead, and use setStatusbarContentColor() to drive its theme.
      *
      * When the color is opaque and the status bar theme is set to Auto, a matching
      * Light/Dark theme is derived automatically from the color perceived luminance.
@@ -210,7 +231,7 @@ public:
     void setStatusbarColor(const QColor &color);
 
     //! Get the color used to derive the statusbarTheme (when theme is Auto).
-    QColor getStatusbarContentColor() const;
+    QColor getStatusbarContentColor() const { return m_statusbar.contentColor; }
 
     /*!
      * \brief Set a reference color used to derive the status bar theme, when in Auto mode.
@@ -225,16 +246,15 @@ public:
      * Light/Dark theme is derived automatically from the color perceived luminance.
      *
      * When an invalid color is set, the content color is cleared, and Auto derivation
-     * falls back to statusbarColor, and if that's not set the theme is cleared too,
-     * and the theme control will be back to the OS.
+     * falls back to statusbarColor, and if that's not set either, to the device theme.
      */
     void setStatusbarContentColor(const QColor &color);
 
     //! Get the current status bar theme we set manually.
-    MobileUI::Theme getStatusbarTheme() const;
+    MobileUI::Theme getStatusbarTheme() const { return m_statusbar.theme; }
 
     //! Get the current status bar theme, set manually or derived automatically.
-    MobileUI::Theme getStatusbarThemeSet() const;
+    MobileUI::Theme getStatusbarThemeSet() const { return m_statusbar.themeSet; }
 
     /*!
      * \brief Set the status bar foreground theme (icons/text contrast).
@@ -257,12 +277,14 @@ public:
      *
      * This is the value previously passed to setNavbarColor(), not a value read back from the OS.
      */
-    QColor getNavbarColor() const;
+    QColor getNavbarColor() const { return m_navbar.color; }
 
     /*!
      * \brief Set the navigation bar background color.
      * \param color: the desired navigation bar color ("transparent" is ok, invalid colors are ignored).
      * \note Android only (iOS has no navigation bar).
+     * \note Ignored when getSystemBarColorsSupported() is false (ex: Android 15+ with edge-to-edge enforced),
+     *       paint behind the bar instead, and use setNavbarContentColor() to drive its theme.
      *
      * When the color is opaque and the navigation bar theme is set to Auto, a matching
      * Light/Dark theme is derived automatically from the color perceived luminance.
@@ -270,7 +292,7 @@ public:
     void setNavbarColor(const QColor &color);
 
     //! Get the color used to derive the navbarTheme (when theme is Auto).
-    QColor getNavbarContentColor() const;
+    QColor getNavbarContentColor() const { return m_navbar.contentColor; }
 
     /*!
      * \brief Set a reference color used to derive the navigation bar theme, when in Auto mode.
@@ -286,16 +308,15 @@ public:
      * Light/Dark theme is derived automatically from the color perceived luminance.
      *
      * When an invalid color is set, the content color is cleared, and Auto derivation
-     * falls back to navbarColor, and if that's not set the theme is cleared too,
-     * and the theme control will be back to the OS.
+     * falls back to navbarColor, and if that's not set either, to the device theme.
      */
     void setNavbarContentColor(const QColor &color);
 
     //! Get the current navigation bar theme we set manually.
-    MobileUI::Theme getNavbarTheme() const;
+    MobileUI::Theme getNavbarTheme() const { return m_navbar.theme; }
 
     //! Get the current navigation bar theme, set manually or derived automatically.
-    MobileUI::Theme getNavbarThemeSet() const;
+    MobileUI::Theme getNavbarThemeSet() const { return m_navbar.themeSet; }
 
     /*!
      * \brief Set the navigation bar foreground theme (icons contrast).
@@ -325,12 +346,32 @@ public:
     // Screen safe areas ///////////////////////////////////////////////////////
 
     /*!
+     * \brief System bar sizes and screen safe area insets, in device-independent pixels.
+     */
+    struct SafeAreaMetrics
+    {
+        int statusbarHeight = 0;
+        int navbarHeight = 0;
+        int top = 0;
+        int left = 0;
+        int right = 0;
+        int bottom = 0;
+
+        bool operator==(const SafeAreaMetrics &other) const
+        {
+            return std::tie(statusbarHeight, navbarHeight, top, left, right, bottom) ==
+                   std::tie(other.statusbarHeight, other.navbarHeight, other.top, other.left, other.right, other.bottom);
+        }
+        bool operator!=(const SafeAreaMetrics &other) const { return !(*this == other); }
+    };
+
+    /*!
      * \brief Get the status bar height.
      * \return the status bar height in pixels, or 0 when it is not visible (full screen mode).
      *
      * The status bar is always at the top of the screen when visible.
      */
-    int getStatusbarHeight() const { return m_statusbarHeight; }
+    int getStatusbarHeight() const { return m_safeAreas.statusbarHeight; }
 
     /*!
      * \brief Get the navigation bar height.
@@ -340,7 +381,7 @@ public:
      * is rotated and the bar moves to the left/right edge, this returns 0 and
      * the bar size is instead accounted for in the left/right safe areas.
      */
-    int getNavbarHeight() const { return m_navbarHeight; }
+    int getNavbarHeight() const { return m_safeAreas.navbarHeight; }
 
     /*!
      * \brief Get the top screen safe area inset.
@@ -348,19 +389,19 @@ public:
      *
      * Integrates the status bar height when the status bar is visible.
      */
-    int getSafeAreaTop() const { return m_safeAreaTop; }
+    int getSafeAreaTop() const { return m_safeAreas.top; }
 
     /*!
      * \brief Get the left screen safe area inset.
      * \return the left inset in pixels.
      */
-    int getSafeAreaLeft() const { return m_safeAreaLeft; }
+    int getSafeAreaLeft() const { return m_safeAreas.left; }
 
     /*!
      * \brief Get the right screen safe area inset.
      * \return the right inset in pixels.
      */
-    int getSafeAreaRight() const { return m_safeAreaRight; }
+    int getSafeAreaRight() const { return m_safeAreas.right; }
 
     /*!
      * \brief Get the bottom screen safe area inset.
@@ -369,7 +410,7 @@ public:
      * Integrates the navigation bar height when the navigation bar is visible
      * at the bottom of the screen.
      */
-    int getSafeAreaBottom() const { return m_safeAreaBottom; }
+    int getSafeAreaBottom() const { return m_safeAreas.bottom; }
 
     /*!
      * \brief Recompute system bar sizes and screen safe areas.
@@ -407,7 +448,7 @@ public:
      * \note Read the screen lock, NOT the screen orientation.
      * \return See MobileUI::ScreenLockOrientation enum.
      */
-    MobileUI::ScreenLockOrientation getScreenLockOrientation() const;
+    MobileUI::ScreenLockOrientation getScreenLockOrientation() const { return m_screenOrientation; }
 
     /*!
      * \brief Lock (or unlock) the screen orientation.
@@ -438,7 +479,8 @@ public:
      * \brief Get screen brightness set for the current app (on Android) or system wide (on iOS).
      * \return screen brightness, from 0 to 100, or -1 when unavailable.
      *
-     * If brightness has not been set for the current app, this function will return the OS wide brightness level.
+     * Returns the last value passed to setScreenBrightness() (not read back from the OS),
+     * or if brightness has not been set by the app, reads the OS wide brightness level.
      */
     int getScreenBrightness() const;
 
@@ -456,7 +498,7 @@ public:
      * \brief Get screensaver lock (if set).
      * \return on or off.
      */
-    bool getScreenAlwaysOn() const;
+    bool getScreenAlwaysOn() const { return m_screenAlwaysOn; }
 
     /*!
      * \brief Lock screensaver.
@@ -610,25 +652,28 @@ private:
     // OS theme
     MobileUI::Theme m_osTheme = MobileUI::Light;
 
+    // System bars capabilities
+    bool m_systemBarColorsSupported = false;
+
+    /*!
+     * \brief State of a system bar (status bar or navigation bar).
+     *
+     * When theme is not Auto, themeSet always equals theme.
+     */
+    struct SystemBar
+    {
+        QColor color;                               //!< Background color, applied to the bar
+        QColor contentColor;                        //!< Used to derive a theme only, not applied to the bar
+        MobileUI::Theme theme = MobileUI::Auto;     //!< Theme set manually
+        MobileUI::Theme themeSet = MobileUI::Auto;  //!< Theme set manually or derived automatically
+    };
+
     // System bars states
-    QColor m_statusbarColor;
-    QColor m_statusbarContentColor; //!< Used to derive a theme only, not applied to the status bar
-    MobileUI::Theme m_statusbarTheme = MobileUI::Auto;
-    MobileUI::Theme m_statusbarThemeSet = MobileUI::Auto;
+    SystemBar m_statusbar;
+    SystemBar m_navbar;
 
-    QColor m_navbarColor;
-    QColor m_navbarContentColor; //!< Used to derive a theme only, not applied to the navigation bar
-    MobileUI::Theme m_navbarTheme = MobileUI::Auto;
-    MobileUI::Theme m_navbarThemeSet = MobileUI::Auto;
-
-    int m_statusbarHeight = 0;
-    int m_navbarHeight = 0;
-
-    // Screen safe areas
-    int m_safeAreaTop = 0;
-    int m_safeAreaLeft = 0;
-    int m_safeAreaRight = 0;
-    int m_safeAreaBottom = 0;
+    // System bar sizes and screen safe areas
+    MobileUI::SafeAreaMetrics m_safeAreas;
 
     // Screen states
     MobileUI::ScreenLockOrientation m_screenOrientation = MobileUI::Unlocked;
@@ -670,21 +715,47 @@ private:
      *
      * The system bars are ignored in full screen mode.
      */
-    void applySafeAreas(const MobileUISafeAreaMetrics &m);
+    void applySafeAreas(const MobileUI::SafeAreaMetrics &m);
 
-    //! Get a theme from a given color (when in "auto" mode only).
-    MobileUI::Theme deriveStatusbarTheme(const QColor &color) const;
-    MobileUI::Theme deriveNavbarTheme(const QColor &color) const;
+    /*!
+     * \brief Store a system bar background color, apply it, and re-derive the bar theme.
+     * \param bar: m_statusbar or m_navbar.
+     * \param color: the new background color (invalid colors are ignored).
+     */
+    void setBarColor(SystemBar &bar, const QColor &color);
 
-    //! Get & apply a theme from a given color (when in "auto" mode only).
-    void setStatusbarTheme_fromColor(const QColor &color);
-    void setNavbarTheme_fromColor(const QColor &color);
+    /*!
+     * \brief Store a system bar content (reference) color, and re-derive the bar theme.
+     * \param bar: m_statusbar or m_navbar.
+     * \param color: the new content color (an invalid color clears it).
+     */
+    void setBarContentColor(SystemBar &bar, const QColor &color);
 
-    //! When in "auto" mode, (re)derive the theme from the reference color.
-    //! Content color first if set, then the system bar color, or if neither is usable
-    //! we hand control back to the OS. The icons keep their current look until the OS changes them.
-    void setStatusbarTheme_fromColor_refresh();
-    void setNavbarTheme_fromColor_refresh();
+    /*!
+     * \brief Store a system bar theme, and apply it (or the theme derived from it, when Auto).
+     * \param bar: m_statusbar or m_navbar.
+     * \param theme: see MobileUI::Theme enum.
+     */
+    void setBarTheme(SystemBar &bar, const MobileUI::Theme theme);
+
+    /*!
+     * \brief In Auto mode, (re)derive the bar theme from its reference color.
+     * \param bar: m_statusbar or m_navbar.
+     * \return true if bar.themeSet changed (it is not applied to the platform, nor notified).
+     *
+     * Uses the content color first if usable (valid and not fully transparent), then the bar color,
+     * and if neither is usable, falls back to the device theme.
+     */
+    bool deriveBarTheme(SystemBar &bar) const;
+
+    //! Apply the bar color to the platform backend, if set.
+    void applyBarColor(const SystemBar &bar);
+
+    //! Apply the bar theme (set or derived) to the platform backend, if any.
+    void applyBarTheme(const SystemBar &bar);
+
+    //! Emit statusbarUpdated() or navbarUpdated(), depending on the bar.
+    void notifyBar(const SystemBar &bar);
 
     /*!
      * \brief Restartable retry timers re-setting the system bars / re-reading safe areas as they settle.

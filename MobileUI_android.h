@@ -67,6 +67,8 @@ public:
 
     MobileUI::Theme getDeviceTheme() const override;
 
+    bool getSystemBarColorsSupported() const override;
+
     void setColor_statusbar(const QColor &color) override;
     void setTheme_statusbar(const MobileUI::Theme theme) override;
 

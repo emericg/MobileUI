@@ -213,6 +213,65 @@ static QJniObject getAndroidDisplay()
     return wm.callObjectMethod("getDefaultDisplay", "()Landroid/view/Display;");
 }
 
+/*!
+ * \brief Tell whether the activity theme opts out of the edge-to-edge enforcement.
+ * \param activity: the application activity.
+ * \return true if the windowOptOutEdgeToEdgeEnforcement theme attribute is set.
+ */
+static bool hasEdgeToEdgeOptOut(const QJniObject &activity)
+{
+    // R.attr.windowOptOutEdgeToEdgeEnforcement // Added in API level 35 // Deprecated in API level 36
+
+    const jint attr = QJniObject::getStaticField<jint>("android/R$attr", "windowOptOutEdgeToEdgeEnforcement");
+    if (attr == 0) return false;
+
+    QJniObject theme = activity.callObjectMethod("getTheme", "()Landroid/content/res/Resources$Theme;");
+    if (!theme.isValid()) return false;
+
+    QJniEnvironment env;
+    jintArray attrs = env->NewIntArray(1);
+    if (!attrs) return false;
+    env->SetIntArrayRegion(attrs, 0, 1, &attr);
+
+    QJniObject values = theme.callObjectMethod("obtainStyledAttributes", "([I)Landroid/content/res/TypedArray;", attrs);
+    env->DeleteLocalRef(attrs);
+    if (!values.isValid()) return false;
+
+    const bool optOut = values.callMethod<jboolean>("getBoolean", "(IZ)Z", static_cast<jint>(0), static_cast<jboolean>(false));
+    values.callMethod<void>("recycle", "()V");
+
+    return optOut;
+}
+
+/*!
+ * \brief Tell whether Android enforces edge-to-edge, ignoring the system bar colors.
+ * \return true if edge to edge is enforced.
+ *
+ * Will return true on Android 15+ (API level 35) for applications targeting API level 35 or higher,
+ * unless opted out through the windowOptOutEdgeToEdgeEnforcement theme attribute (honored only
+ * for applications targeting API level 35).
+ */
+static bool isEdgeToEdgeEnforced()
+{
+    static const bool enforced = []() {
+        if (QNativeInterface::QAndroidApplication::sdkVersion() < 35) return false;
+
+        QJniObject activity = QNativeInterface::QAndroidApplication::context();
+        if (!activity.isValid()) return true;
+
+        QJniObject info = activity.callObjectMethod("getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;");
+        if (!info.isValid()) return true;
+
+        const jint targetSdk = info.getField<jint>("targetSdkVersion");
+        if (targetSdk < 35) return false;
+        if (targetSdk < 36 && hasEdgeToEdgeOptOut(activity)) return false;
+
+        return true;
+    }();
+
+    return enforced;
+}
+
 /* ************************************************************************** */
 
 static int pxToDip(int px, qreal dpr)
@@ -289,10 +348,15 @@ MobileUI::Theme AndroidMobileUI::getDeviceTheme() const
 
 /* ************************************************************************** */
 
+bool AndroidMobileUI::getSystemBarColorsSupported() const
+{
+    return !isEdgeToEdgeEnforced();
+}
+
 void AndroidMobileUI::setColor_statusbar(const QColor &color)
 {
     QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() {
-        if (QNativeInterface::QAndroidApplication::sdkVersion() < 35)
+        if (!isEdgeToEdgeEnforced())
         {
             // setStatusBarColor // Added in API level 21 // Deprecated in API level 35
 
@@ -347,7 +411,7 @@ void AndroidMobileUI::setColor_navbar(const QColor &color)
     const bool fullscreenMode = (m_window && m_window->visibility() == QWindow::FullScreen);
 
     QNativeInterface::QAndroidApplication::runOnAndroidMainThread([color, fullscreenMode]() {
-        if (QNativeInterface::QAndroidApplication::sdkVersion() < 35)
+        if (!isEdgeToEdgeEnforced())
         {
             // setNavigationBarColor // Deprecated in API level 35
 
@@ -424,7 +488,7 @@ void AndroidMobileUI::refreshSafeAreaMetrics()
     const qreal dpr = devicePixelRatio(m_window);
 
     QNativeInterface::QAndroidApplication::runOnAndroidMainThread([self, dpr]() {
-        MobileUISafeAreaMetrics m;
+        MobileUI::SafeAreaMetrics m;
 
         QJniObject insets = getAndroidRootWindowInsets(); // called just once
         if (!insets.isValid()) return; // keep the current values
@@ -447,8 +511,7 @@ void AndroidMobileUI::refreshSafeAreaMetrics()
             m.navbarHeight = dimenHeight("navigation_bar_height", 48, dpr);
         }
 
-        // Screen safe areas: the display cutout
-        // widened by any side-mounted system bar in landscape on the left/right edges
+        // Screen safe areas: the display cutout (if any)
 
         QJniObject cutout = insets.callObjectMethod("getDisplayCutout", "()Landroid/view/DisplayCutout;");
         if (cutout.isValid())
@@ -457,15 +520,25 @@ void AndroidMobileUI::refreshSafeAreaMetrics()
             m.left = pxToDip(cutout.callMethod<int>("getSafeInsetLeft", "()I"), dpr);
             m.right = pxToDip(cutout.callMethod<int>("getSafeInsetRight", "()I"), dpr);
             m.bottom = pxToDip(cutout.callMethod<int>("getSafeInsetBottom", "()I"), dpr);
-
-            if (sdk >= 30)
-            {
-                const int barLeft = pxToDip(insetField(insets, "systemBars", "left"), dpr);
-                const int barRight = pxToDip(insetField(insets, "systemBars", "right"), dpr);
-                if (barLeft > m.left) m.left = barLeft;
-                if (barRight > m.right) m.right = barRight;
-            }
         }
+
+        // Widened by any side-mounted system bar in landscape on the left/right edges,
+        // with or without a display cutout
+
+        int barLeft = 0, barRight = 0;
+        if (sdk >= 30)
+        {
+            barLeft = pxToDip(insetField(insets, "systemBars", "left"), dpr);
+            barRight = pxToDip(insetField(insets, "systemBars", "right"), dpr);
+        }
+        else
+        {
+            // getSystemWindowInsetLeft/Right // Deprecated in API level 30
+            barLeft = pxToDip(insets.callMethod<jint>("getSystemWindowInsetLeft", "()I"), dpr);
+            barRight = pxToDip(insets.callMethod<jint>("getSystemWindowInsetRight", "()I"), dpr);
+        }
+        if (barLeft > m.left) m.left = barLeft;
+        if (barRight > m.right) m.right = barRight;
 
         if (self) Q_EMIT self->safeAreaMetricsUpdated(m);
     });

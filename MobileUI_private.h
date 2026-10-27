@@ -37,21 +37,6 @@
 /* ************************************************************************** */
 
 /*!
- * \brief System bar sizes and screen safe area insets, in device-independent pixels.
- */
-struct MobileUISafeAreaMetrics
-{
-    int statusbarHeight = 0;
-    int navbarHeight = 0;
-    int top = 0;
-    int left = 0;
-    int right = 0;
-    int bottom = 0;
-};
-
-/* ************************************************************************** */
-
-/*!
  * \brief Internal platform backend behind MobileUI.
  *
  * This is the module's private interface: the base class provides a dummy
@@ -68,7 +53,7 @@ Q_SIGNALS:
      *
      * May be emitted from a native thread, the connection to MobileUI is then queued.
      */
-    void safeAreaMetricsUpdated(const MobileUISafeAreaMetrics &metrics);
+    void safeAreaMetricsUpdated(const MobileUI::SafeAreaMetrics &metrics);
 
     /*!
      * \brief Result of a refreshKeyboardHeight() request.
@@ -108,6 +93,8 @@ public:
         }
     }
 
+    virtual bool getSystemBarColorsSupported() const { return false; }
+
     virtual void setColor_statusbar(const QColor &color) { Q_UNUSED(color) }
     virtual void setTheme_statusbar(const MobileUI::Theme theme) { Q_UNUSED(theme) }
 
@@ -125,7 +112,7 @@ public:
      * The Android backend never waits for the Android main thread, as it may itself be waiting
      * on the Qt thread (ex: an input method query), the signal is then emitted asynchronously.
      */
-    virtual void refreshSafeAreaMetrics() { Q_EMIT safeAreaMetricsUpdated(MobileUISafeAreaMetrics()); }
+    virtual void refreshSafeAreaMetrics() { Q_EMIT safeAreaMetricsUpdated(MobileUI::SafeAreaMetrics()); }
 
     /*!
      * \brief Read the on-screen keyboard height.

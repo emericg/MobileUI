@@ -126,7 +126,7 @@ void IosMobileUI::setTheme_statusbar(const MobileUI::Theme theme)
 
 void IosMobileUI::refreshSafeAreaMetrics()
 {
-    MobileUISafeAreaMetrics metrics;
+    MobileUI::SafeAreaMetrics metrics;
 
     // iOS without "maximized geometry" has no available safe areas
 #if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
