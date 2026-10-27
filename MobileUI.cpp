@@ -120,6 +120,14 @@ MobileUI::MobileUI(QObject *parent) : QObject(parent)
         refreshDeviceTheme();
         refreshScreenOrientation();
     });
+#else
+    // Desktop platforms: the device theme follows the color scheme reported by Qt.
+    if (QStyleHints *hints = qApp->styleHints())
+    {
+        connect(hints, &QStyleHints::colorSchemeChanged,
+                this, [this](Qt::ColorScheme) { refreshDeviceTheme(); });
+    }
+    refreshDeviceTheme();
 #endif
 }
 

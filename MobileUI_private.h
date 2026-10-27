@@ -31,6 +31,8 @@
 #include <QColor>
 #include <QPointer>
 #include <QWindow>
+#include <QGuiApplication>
+#include <QStyleHints>
 
 /* ************************************************************************** */
 
@@ -89,8 +91,22 @@ public:
     /*!
      * \brief Read the device theme.
      * \return MobileUI::Light or MobileUI::Dark, or MobileUI::Auto when it could not be read.
+     *
+     * The default implementation reads the color scheme reported by Qt (QStyleHints::colorScheme()).
+     * It reflects any application override set through QStyleHints::setColorScheme().
      */
-    virtual MobileUI::Theme getDeviceTheme() const { return MobileUI::Light; }
+    virtual MobileUI::Theme getDeviceTheme() const
+    {
+        const QStyleHints *hints = QGuiApplication::styleHints();
+        if (!hints) return MobileUI::Auto;
+
+        switch (hints->colorScheme())
+        {
+        case Qt::ColorScheme::Dark: return MobileUI::Dark;
+        case Qt::ColorScheme::Light: return MobileUI::Light;
+        default: return MobileUI::Auto;
+        }
+    }
 
     virtual void setColor_statusbar(const QColor &color) { Q_UNUSED(color) }
     virtual void setTheme_statusbar(const MobileUI::Theme theme) { Q_UNUSED(theme) }

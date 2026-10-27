@@ -62,6 +62,7 @@ struct MobileUISafeAreaMetrics;
  *
  * You can use it without worries on desktop platforms, a dummy backend is used so
  * no code is runned, setters are ignored, getters return neutral/default values...
+ * Except for the device theme, which follows the color scheme reported by Qt.
  *
  * \note Thread affinity: MobileUI must be used from the GUI (main) thread ONLY.
  */
