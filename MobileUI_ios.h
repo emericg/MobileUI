@@ -41,6 +41,17 @@ class IosMobileUI : public PlatformMobileUI
 {
     Q_OBJECT
 
+    double m_brightnessApp = -1.0;      //!< Brightness set by the application (0.0 to 1.0), or -1 when unset.
+    double m_brightnessSystem = -1.0;   //!< System brightness saved before the application changed it, or -1.
+
+    /*!
+     * \brief Restore the system brightness while the application is not active, and re-apply its own once active again.
+     * \param state: the new application state.
+     *
+     * iOS brightness is system wide, and an application change outlives the application until the device is locked.
+     */
+    void applyBrightnessForState(Qt::ApplicationState state);
+
 public:
     explicit IosMobileUI(QObject *parent = nullptr);
 

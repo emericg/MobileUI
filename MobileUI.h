@@ -489,8 +489,10 @@ public:
      * \param value: screen brightness, from 0 to 100 (values above 100 are clamped).
      *
      * Pass a negative value to release the override:
-     * - On Android the app hands brightness control back to the system
-     * - On iOS there is no per-app override, so this is a no-op.
+     * - On Android the app hands brightness control back to the system.
+     * - On iOS the brightness is system wide, so the system brightness saved before
+     *   the first change is restored. It is also restored while the app is not active,
+     *   and the app brightness is re-applied once the app is active again.
      */
     Q_INVOKABLE void setScreenBrightness(const int value);
 

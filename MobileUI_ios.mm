@@ -101,20 +101,24 @@ static void updatePreferredStatusBarStyle(const MobileUI::Theme theme)
 
 IosMobileUI::IosMobileUI(QObject *parent) : PlatformMobileUI(parent)
 {
-    //
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, &IosMobileUI::applyBrightnessForState);
 }
 
 /* ************************************************************************** */
 
 MobileUI::Theme IosMobileUI::getDeviceTheme() const
 {
-    UIWindow *keyWindow = activeKeyWindow();
-    if (keyWindow.rootViewController.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark)
-    {
-        return MobileUI::Theme::Dark;
-    }
+    // The window scene traits follow the system appearance (unlike a window or view controller,
+    // they are not affected by an overrideUserInterfaceStyle), and exist before any key window.
+    UIWindowScene *windowScene = activeWindowScene();
+    if (!windowScene) return MobileUI::Theme::Auto;
 
-    return MobileUI::Theme::Light;
+    switch (windowScene.traitCollection.userInterfaceStyle)
+    {
+    case UIUserInterfaceStyleDark: return MobileUI::Theme::Dark;
+    case UIUserInterfaceStyleLight: return MobileUI::Theme::Light;
+    default: return MobileUI::Theme::Auto;
+    }
 }
 
 void IosMobileUI::setTheme_statusbar(const MobileUI::Theme theme)
@@ -173,14 +177,46 @@ int IosMobileUI::getScreenBrightness() const
 void IosMobileUI::setScreenBrightness(const int value)
 {
     // iOS brightness is system-wide with no per-app override to release,
-    // so a negative value is a no-op (there is nothing to hand back).
-    if (value < 0) return;
+    // so a negative value restores the system brightness saved before the first change.
+    if (value < 0)
+    {
+        if (m_brightnessApp >= 0.0 && m_brightnessSystem >= 0.0)
+        {
+            [UIScreen mainScreen].brightness = m_brightnessSystem;
+        }
+        m_brightnessApp = -1.0;
+        m_brightnessSystem = -1.0;
+        return;
+    }
 
     float brightness = value / 100.f; // brightness is 0.0 to 1.0
     if (brightness < 0.0f) brightness = 0.0f;
     if (brightness > 1.0f) brightness = 1.0f;
 
-    [UIScreen mainScreen].brightness = brightness;
+    if (m_brightnessSystem < 0.0) m_brightnessSystem = [UIScreen mainScreen].brightness;
+    m_brightnessApp = brightness;
+
+    // While not active, the brightness is applied when the application becomes active again
+    if (QGuiApplication::applicationState() == Qt::ApplicationActive)
+    {
+        [UIScreen mainScreen].brightness = brightness;
+    }
+}
+
+void IosMobileUI::applyBrightnessForState(Qt::ApplicationState state)
+{
+    if (m_brightnessApp < 0.0) return;
+
+    if (state == Qt::ApplicationActive)
+    {
+        // The user may have changed the system brightness meanwhile
+        m_brightnessSystem = [UIScreen mainScreen].brightness;
+        [UIScreen mainScreen].brightness = m_brightnessApp;
+    }
+    else if (m_brightnessSystem >= 0.0)
+    {
+        [UIScreen mainScreen].brightness = m_brightnessSystem;
+    }
 }
 
 /* ************************************************************************** */
