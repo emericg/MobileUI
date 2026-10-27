@@ -135,6 +135,11 @@ public:
 
     virtual void triggerHapticFeedback(const MobileUI::HapticFeedback type) { Q_UNUSED(type) }
 
+    /*!
+     * \brief Read the torch state.
+     * \return 1 if the torch is on, 0 if it is off, or -1 when it can't be read.
+     */
+    virtual int getTorch() const { return -1; }
     virtual bool setTorch(const bool on) { Q_UNUSED(on) return false; }
 
     virtual void backToHomeScreen() { }

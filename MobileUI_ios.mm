@@ -376,6 +376,14 @@ void IosMobileUI::triggerHapticFeedback(const MobileUI::HapticFeedback type)
 
 /* ************************************************************************** */
 
+int IosMobileUI::getTorch() const
+{
+    AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
+    if (!device || !device.hasTorch) return 0;
+
+    return device.torchActive ? 1 : 0;
+}
+
 bool IosMobileUI::setTorch(const bool on)
 {
     AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];

@@ -29,11 +29,13 @@
 #include <QObject>
 #include <QColor>
 #include <QTimer>
+#include <QList>
 
 #include <tuple>
 
 class QQmlEngine;
 class QJSEngine;
+class QScreen;
 
 class PlatformMobileUI;
 
@@ -100,7 +102,7 @@ class MobileUI : public QObject
     Q_PROPERTY(int safeAreaBottom READ getSafeAreaBottom NOTIFY safeAreaUpdated FINAL)
 
     Q_PROPERTY(ScreenLockOrientation screenLockOrientation READ getScreenLockOrientation WRITE setScreenLockOrientation NOTIFY screenUpdated FINAL)
-    Q_PROPERTY(int screenBrightness READ getScreenBrightness WRITE setScreenBrightness NOTIFY screenUpdated FINAL)
+    Q_PROPERTY(int screenBrightness READ getScreenBrightness WRITE setScreenBrightness NOTIFY brightnessUpdated FINAL)
     Q_PROPERTY(bool screenAlwaysOn READ getScreenAlwaysOn WRITE setScreenAlwaysOn NOTIFY screenUpdated FINAL)
     Q_PROPERTY(bool screenSecure READ getScreenSecure WRITE setScreenSecure NOTIFY screenUpdated FINAL)
     Q_PROPERTY(bool screenHighRefreshRate READ getScreenHighRefreshRate WRITE setScreenHighRefreshRate NOTIFY screenUpdated FINAL)
@@ -108,13 +110,14 @@ class MobileUI : public QObject
     Q_PROPERTY(bool torchEnabled READ getTorchEnabled WRITE setTorchEnabled NOTIFY torchUpdated FINAL)
 
 Q_SIGNALS:
-    void deviceThemeUpdated();  //!< Emitted when the device OS theme (light/dark mode) changes.
-    void statusbarUpdated();    //!< Emitted when a status bar color or theme is set.
-    void navbarUpdated();       //!< Emitted when a navigation bar color or theme is set.
-    void keyboardUpdated();     //!< Emitted when the on-screen keyboard height changes (shown, hidden or resized).
-    void safeAreaUpdated();     //!< Emitted when the system bar heights or the screen safe areas are changed (by or rotation or some other reason).
-    void screenUpdated();       //!< Emitted when a screen related property (always-on, orientation, brightness, refresh rate) is set.
-    void torchUpdated();        //!< Emitted when the torch (camera flash LED) state changes.
+    void deviceThemeUpdated();      //!< Emitted when the device OS theme (light/dark mode) changes.
+    void statusbarUpdated();        //!< Emitted when a status bar color or theme is set.
+    void navbarUpdated();           //!< Emitted when a navigation bar color or theme is set.
+    void keyboardUpdated();         //!< Emitted when the on-screen keyboard height changes (shown, hidden or resized).
+    void safeAreaUpdated();         //!< Emitted when the system bar heights or the screen safe areas are changed (by or rotation or some other reason).
+    void screenUpdated();           //!< Emitted when a screen related property (always-on, orientation, secure, refresh rate) is set.
+    void brightnessUpdated();       //!< Emitted when the screen brightness is set.
+    void torchUpdated();            //!< Emitted when the torch (camera flash LED) state changes.
 
 public:
     /*!
@@ -151,7 +154,9 @@ public:
      * This is the main entry point, called automatically whenever the screen orientation,
      * window visibility or OS theme changes, so the exposed properties stay up to date on their own.
      *
-     * You don't usually need to call this function manually, but you can.
+     * You don't usually need to call this function manually, except after a change MobileUI
+     * can't observe, like a window flags change (ex: Qt::MaximizeUsingFullscreenGeometryHint).
+     * On desktop platforms, this is a no-op.
      */
     Q_INVOKABLE void refreshMobileUI();
 
@@ -184,11 +189,6 @@ public:
      * \return see MobileUI::Theme enum.
      */
     MobileUI::Theme getDeviceTheme() const { return m_osTheme; }
-
-    /*!
-     * \brief Read the (actual) device theme from the backend.
-     */
-    Q_INVOKABLE void refreshDeviceTheme();
 
     // System bars /////////////////////////////////////////////////////////////
 
@@ -331,18 +331,6 @@ public:
      */
     void setNavbarTheme(const MobileUI::Theme theme);
 
-    /*!
-     * \brief Re-apply the status bar and navigation bar colors and themes.
-     *
-     * The native system bar colors and themes may be resetted by the OS (for instance
-     * when the application returns to the foreground, or on rotation, ...), so this
-     * pushes the cached colors/themes back to the platform.
-     *
-     * It is called automatically by refreshMobileUI() whenever the screen orientation,
-     * window visibility or OS theme changes, and usually does not need be called by hand.
-     */
-    Q_INVOKABLE void refreshSystemBars();
-
     // Screen safe areas ///////////////////////////////////////////////////////
 
     /*!
@@ -412,15 +400,6 @@ public:
      */
     int getSafeAreaBottom() const { return m_safeAreas.bottom; }
 
-    /*!
-     * \brief Recompute system bar sizes and screen safe areas.
-     *
-     * It is called automatically by refreshMobileUI() whenever the screen orientation
-     * or the window visibility changes, and usually does not need be called by hand.
-     * The values may be updated asynchronously (Android), listen to safeAreaUpdated().
-     */
-    Q_INVOKABLE void refreshSafeAreas();
-
     // Screen helpers //////////////////////////////////////////////////////////
 
     /*!
@@ -464,16 +443,6 @@ public:
      * - https://developer.apple.com/documentation/bundleresources/information_property_list/uisupportedinterfaceorientations
      */
     Q_INVOKABLE void setScreenLockOrientation(const MobileUI::ScreenLockOrientation orientation);
-
-    /*!
-     * \brief Re-apply the screen orientation lock.
-     *
-     * An orientation lock set before the window is available would be ignored but recorded as set on iOS,
-     * so re-apply it with other refresh*() calls from the MobileUI() constructor initial singleShot timer.
-     *
-     * You don't usually need to call this function manually, but you can.
-     */
-    Q_INVOKABLE void refreshScreenOrientation();
 
     /*!
      * \brief Get screen brightness set for the current app (on Android) or system wide (on iOS).
@@ -586,6 +555,9 @@ public:
      *
      * This reflects the last state MobileUI successfully applied,
      * false on devices with no flash.
+     *
+     * The state is read back when the application becomes active again, to catch changes made
+     * outside of the application (on iOS only, Android has no API to read the torch state back).
      */
     bool getTorchEnabled() const { return m_torchEnabled; }
 
@@ -694,7 +666,38 @@ private:
     void connectSignals();
 
     /*!
-     * \brief Select the application window to track, and connect to its visibility changes.
+     * \brief Read the (actual) device theme from the backend, and notify on change.
+     *
+     * The Auto bar themes may fall back on the device theme, so they are re-derived on change.
+     */
+    void refreshDeviceTheme();
+
+    /*!
+     * \brief Re-apply the status bar and navigation bar colors and themes.
+     *
+     * The native system bar colors and themes may be resetted by the OS (for instance
+     * when the application returns to the foreground, or on rotation, ...), so this
+     * pushes the cached colors/themes back to the platform.
+     */
+    void refreshSystemBars();
+
+    /*!
+     * \brief Recompute system bar sizes and screen safe areas.
+     *
+     * The values may be updated asynchronously (Android), through applySafeAreas().
+     */
+    void refreshSafeAreas();
+
+    /*!
+     * \brief Re-apply the screen orientation lock.
+     *
+     * An orientation lock set before the window is available would be ignored but recorded as set on iOS,
+     * so re-apply it with other refresh*() calls from the MobileUI() constructor initial singleShot timer.
+     */
+    void refreshScreenOrientation();
+
+    /*!
+     * \brief Select the application window to track, and connect to its visibility, screen and safe area changes.
      * \return true if the tracked window changed.
      *
      * Prefers the focus window, then keeps the current one (there is no focus window while
@@ -702,8 +705,20 @@ private:
      */
     bool refreshWindow();
 
-    //! Connection to the tracked window visibilityChanged() signal.
-    QMetaObject::Connection m_windowVisibilityConnection;
+    //! Connections to the tracked window signals.
+    QList<QMetaObject::Connection> m_windowConnections;
+
+    /*!
+     * \brief Connect to the orientation changes of the screen the application window is on.
+     * \param screen: the screen to track (may be nullptr).
+     */
+    void trackScreen(QScreen *screen);
+
+    //! Connection to the tracked screen orientationChanged() signal.
+    QMetaObject::Connection m_screenOrientationConnection;
+
+    //! Read the torch state back from the backend (if it can), and notify on change.
+    void refreshTorch();
 
     /*!
      * \brief Store the on-screen keyboard height, and notify on change.

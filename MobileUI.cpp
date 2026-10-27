@@ -139,16 +139,12 @@ MobileUI::MobileUI(QObject *parent) : QObject(parent)
 void MobileUI::connectSignals()
 {
     // When orientation changes, we need to at least recompute the safe areas.
+    // Track the primary screen until the application window is known (then its own screen, see refreshWindow()).
 
-    QScreen *screen = qApp->primaryScreen();
-    if (screen)
-    {
-        QObject::connect(screen, &QScreen::orientationChanged,
-                         this, [this](Qt::ScreenOrientation) { refreshMobileUI(); });
-    }
+    trackScreen(qApp->primaryScreen());
 
     // The application window may not exist yet, or be replaced later,
-    // so track it through focus changes (its visibility changes are connected in refreshWindow()).
+    // so track it through focus changes (its own signals are connected in refreshWindow()).
 
     QObject::connect(qApp, &QGuiApplication::focusWindowChanged,
                      this, [this](QWindow *) { if (refreshWindow()) refreshMobileUI(); });
@@ -158,7 +154,11 @@ void MobileUI::connectSignals()
     // returns to the foreground, so we re-apply them when becoming active again.
 
     QObject::connect(qApp, &QGuiApplication::applicationStateChanged,
-                     this, [this](Qt::ApplicationState state) { if (state == Qt::ApplicationActive) refreshMobileUI(); });
+                     this, [this](Qt::ApplicationState state) {
+        if (state != Qt::ApplicationActive) return;
+        refreshTorch();
+        refreshMobileUI();
+    });
 
     // A light/dark mode change does not emit orientationChanged/visibilityChanged,
     // so make sure we re-apply our settings.
@@ -205,16 +205,50 @@ bool MobileUI::refreshWindow()
 
     if (window == m_platform->getWindow()) return false;
 
-    QObject::disconnect(m_windowVisibilityConnection);
+    for (const QMetaObject::Connection &connection : std::as_const(m_windowConnections))
+    {
+        QObject::disconnect(connection);
+    }
+    m_windowConnections.clear();
+
     m_platform->setWindow(window);
 
     if (window)
     {
-        m_windowVisibilityConnection = QObject::connect(window, &QWindow::visibilityChanged,
-                                                        this, [this](QWindow::Visibility) { refreshMobileUI(); });
+        m_windowConnections << QObject::connect(window, &QWindow::visibilityChanged,
+                                                this, [this](QWindow::Visibility) { refreshMobileUI(); });
+
+        // The window may move to another screen (external display, foldable inner/outer display...)
+        m_windowConnections << QObject::connect(window, &QWindow::screenChanged,
+                                                this, [this](QScreen *screen) { trackScreen(screen); refreshMobileUI(); });
+
+        // The insets may change without any rotation nor visibility change
+        // (split-screen, freeform window or iPad multitasking resize, foldables...)
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+        m_windowConnections << QObject::connect(window, &QWindow::safeAreaMarginsChanged,
+                                                this, [this](QMargins) { refreshSafeAreas(); });
+#else
+        m_windowConnections << QObject::connect(window, &QWindow::widthChanged,
+                                                this, [this](int) { refreshMobileUI(); });
+        m_windowConnections << QObject::connect(window, &QWindow::heightChanged,
+                                                this, [this](int) { refreshMobileUI(); });
+#endif
+
+        trackScreen(window->screen());
     }
 
     return true;
+}
+
+void MobileUI::trackScreen(QScreen *screen)
+{
+    QObject::disconnect(m_screenOrientationConnection);
+
+    if (screen)
+    {
+        m_screenOrientationConnection = QObject::connect(screen, &QScreen::orientationChanged,
+                                                         this, [this](Qt::ScreenOrientation) { refreshMobileUI(); });
+    }
 }
 
 /* ************************************************************************** */
@@ -500,7 +534,7 @@ void MobileUI::setScreenBrightness(int value)
     m_screenBrightness = value;
     m_platform->setScreenBrightness(value);
 
-    if (changed) Q_EMIT screenUpdated();
+    if (changed) Q_EMIT brightnessUpdated();
 }
 
 /* ************************************************************************** */
@@ -575,6 +609,18 @@ void MobileUI::vibrate(const MobileUI::HapticFeedback type)
 }
 
 /* ************************************************************************** */
+
+void MobileUI::refreshTorch()
+{
+    const int torch = m_platform->getTorch();
+    if (torch < 0) return; // could not be read, keep the current one
+
+    if ((torch == 1) != m_torchEnabled)
+    {
+        m_torchEnabled = (torch == 1);
+        Q_EMIT torchUpdated();
+    }
+}
 
 void MobileUI::setTorchEnabled(const bool on)
 {

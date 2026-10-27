@@ -74,6 +74,7 @@ public:
 
     void triggerHapticFeedback(const MobileUI::HapticFeedback type) override;
 
+    int getTorch() const override;
     bool setTorch(const bool on) override;
 };
 
