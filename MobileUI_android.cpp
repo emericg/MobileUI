@@ -28,7 +28,6 @@
 #include <QWindow>
 #include <QTimer>
 #include <QFuture>
-#include <QDeadlineTimer>
 #include <QPointer>
 #include <QDebug>
 
@@ -106,21 +105,6 @@
 
 /* ************************************************************************** */
 
-QVariant AndroidMobileUI::runOnAndroidMainThreadSync(const std::function<QVariant()> &runnable)
-{
-    QFuture<QVariant> future = QNativeInterface::QAndroidApplication::runOnAndroidMainThread(
-        runnable, QDeadlineTimer(s_androidMainThreadTimeoutMs));
-    future.waitForFinished();
-
-    if (future.isCanceled() || future.resultCount() < 1)
-    {
-        qWarning() << "MobileUI: Android main thread call timed out after" << s_androidMainThreadTimeoutMs << "ms";
-        return QVariant();
-    }
-
-    return future.result();
-}
-
 /*!
  * \brief Get the device pixel ratio of the tracked window, or the application one.
  * \note Must be called from the Qt thread, then passed to the Android main thread code.
@@ -180,19 +164,6 @@ static QJniObject getAndroidResources()
     if (!activity.isValid()) return QJniObject();
 
     return activity.callObjectMethod("getResources", "()Landroid/content/res/Resources;");
-}
-
-static QJniObject getDisplayCutout()
-{
-    QJniObject insets = getAndroidRootWindowInsets();
-    if (insets.isValid())
-    {
-        // getDisplayCutout // Added in API level 28
-
-        return insets.callObjectMethod("getDisplayCutout", "()Landroid/view/DisplayCutout;");
-    }
-
-    return QJniObject();
 }
 
 static QJniObject getAndroidDisplay()
@@ -328,22 +299,25 @@ AndroidMobileUI::AndroidMobileUI(QObject *parent) : PlatformMobileUI(parent)
 
 /* ************************************************************************** */
 
-MobileUI::Theme AndroidMobileUI::getDeviceTheme() const
+void AndroidMobileUI::refreshDeviceTheme()
 {
-    const QVariant theme = runOnAndroidMainThreadSync([]() -> QVariant {
+    // Never wait for the Android main thread here, the signal is emitted from the Android main thread instead.
+    const QPointer<AndroidMobileUI> self(this);
+
+    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([self]() {
         QJniObject resources = getAndroidResources();
-        if (!resources.isValid()) return QVariant();
+        if (!resources.isValid()) return;
 
         QJniObject conf = resources.callObjectMethod("getConfiguration", "()Landroid/content/res/Configuration;");
-        if (!conf.isValid()) return QVariant();
+        if (!conf.isValid()) return;
 
         int uiMode = (conf.getField<int>("uiMode") & UI_MODE_NIGHT_MASK);
 
-        return (uiMode == UI_MODE_NIGHT_YES) ? MobileUI::Theme::Dark
-                                             : MobileUI::Theme::Light;
-    });
+        const MobileUI::Theme theme = (uiMode == UI_MODE_NIGHT_YES) ? MobileUI::Theme::Dark
+                                                                    : MobileUI::Theme::Light;
 
-    return theme.isValid() ? static_cast<MobileUI::Theme>(theme.toInt()) : MobileUI::Theme::Auto;
+        if (self) Q_EMIT self->deviceThemeUpdated(theme);
+    });
 }
 
 /* ************************************************************************** */
@@ -572,46 +546,38 @@ void AndroidMobileUI::refreshKeyboardHeight()
 
 /* ************************************************************************** */
 
-int AndroidMobileUI::getScreenBrightness() const
+void AndroidMobileUI::refreshScreenBrightness()
 {
-    const QVariant brightness = runOnAndroidMainThreadSync([]() -> QVariant {
-        // If a brightness override has been set for the current app window, use it.
-        // screenBrightness is a float in [0.0, 1.0], or -1 when unset.
-        QJniObject window = getAndroidWindow();
-        if (window.isValid())
-        {
-            QJniObject layoutParams = window.callObjectMethod("getAttributes", "()Landroid/view/WindowManager$LayoutParams;");
-            if (layoutParams.isValid())
-            {
-                float brightnessApp = layoutParams.getField<jfloat>("screenBrightness");
-                if (brightnessApp >= 0.f) return static_cast<int>(std::lround(brightnessApp * 100.f));
-            }
-        }
+    // Never wait for the Android main thread here, the signal is emitted from the Android main thread instead.
+    const QPointer<AndroidMobileUI> self(this);
 
-        // Otherwise, fall back to the OS-wide brightness
+    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([self]() {
+        // The OS-wide brightness (the application override is tracked by MobileUI itself)
         // Settings.System.SCREEN_BRIGHTNESS is an integer in [0, 255].
         constexpr jint brightnessUnavailable = BRIGHTNESS_OVERRIDE_NONE;
         QJniObject activity = QNativeInterface::QAndroidApplication::context();
-        if (!activity.isValid()) return -1;
+        if (!activity.isValid()) return;
 
         QJniObject contentResolver = activity.callObjectMethod("getContentResolver", "()Landroid/content/ContentResolver;");
         QJniObject SCREEN_BRIGHTNESS = QJniObject::getStaticObjectField("android/provider/Settings$System",
                                                                         "SCREEN_BRIGHTNESS", "Ljava/lang/String;");
-        if (!contentResolver.isValid() || !SCREEN_BRIGHTNESS.isValid()) return -1;
+        if (!contentResolver.isValid() || !SCREEN_BRIGHTNESS.isValid()) return;
 
         jint brightnessOS = QJniObject::callStaticMethod<jint>("android/provider/Settings$System", "getInt",
                                                                "(Landroid/content/ContentResolver;Ljava/lang/String;I)I",
                                                                contentResolver.object(), SCREEN_BRIGHTNESS.object<jstring>(),
                                                                brightnessUnavailable);
 
-        if (brightnessOS < 0) return -1; // unavailable
+        if (brightnessOS < 0) return; // unavailable
 
         constexpr float brightnessMax = 255.f;
-        return static_cast<int>(std::lround((brightnessOS / brightnessMax) * 100.f));
-    });
+        const int brightness = static_cast<int>(std::lround((brightnessOS / brightnessMax) * 100.f));
 
-    return brightness.isValid() ? brightness.toInt() : -1;
+        if (self) Q_EMIT self->screenBrightnessUpdated(brightness);
+    });
 }
+
+/* ************************************************************************** */
 
 void AndroidMobileUI::setScreenBrightness(const int value)
 {

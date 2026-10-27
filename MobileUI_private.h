@@ -63,6 +63,22 @@ Q_SIGNALS:
      */
     void keyboardHeightUpdated(int height);
 
+    /*!
+     * \brief Result of a refreshDeviceTheme() request.
+     * \param theme: MobileUI::Light or MobileUI::Dark.
+     *
+     * May be emitted from a native thread, the connection to MobileUI is then queued.
+     */
+    void deviceThemeUpdated(MobileUI::Theme theme);
+
+    /*!
+     * \brief Result of a refreshScreenBrightness() request.
+     * \param value: the OS wide screen brightness, from 0 to 100.
+     *
+     * May be emitted from a native thread, the connection to MobileUI is then queued.
+     */
+    void screenBrightnessUpdated(int value);
+
 public:
     PlatformMobileUI(QObject *parent = nullptr) : QObject(parent) { }
     virtual ~PlatformMobileUI() = default;
@@ -75,21 +91,24 @@ public:
 
     /*!
      * \brief Read the device theme.
-     * \return MobileUI::Light or MobileUI::Dark, or MobileUI::Auto when it could not be read.
+     *
+     * The result is delivered through deviceThemeUpdated(),
+     * which is not emitted when the theme could not be read (MobileUI keeps its previous value).
+     * Same threading rules as refreshSafeAreaMetrics().
      *
      * The default implementation reads the color scheme reported by Qt (QStyleHints::colorScheme()).
      * It reflects any application override set through QStyleHints::setColorScheme().
      */
-    virtual MobileUI::Theme getDeviceTheme() const
+    virtual void refreshDeviceTheme()
     {
         const QStyleHints *hints = QGuiApplication::styleHints();
-        if (!hints) return MobileUI::Auto;
+        if (!hints) return;
 
         switch (hints->colorScheme())
         {
-        case Qt::ColorScheme::Dark: return MobileUI::Dark;
-        case Qt::ColorScheme::Light: return MobileUI::Light;
-        default: return MobileUI::Auto;
+        case Qt::ColorScheme::Dark: Q_EMIT deviceThemeUpdated(MobileUI::Dark); break;
+        case Qt::ColorScheme::Light: Q_EMIT deviceThemeUpdated(MobileUI::Light); break;
+        default: break;
         }
     }
 
@@ -122,7 +141,14 @@ public:
      */
     virtual void refreshKeyboardHeight() { Q_EMIT keyboardHeightUpdated(-1); }
 
-    virtual int getScreenBrightness() const { return -1; }
+    /*!
+     * \brief Read the OS wide screen brightness (ignoring any brightness set by the application).
+     *
+     * The result is delivered through screenBrightnessUpdated(),
+     * which is not emitted when the brightness could not be read (MobileUI keeps its previous value).
+     * Same threading rules as refreshSafeAreaMetrics().
+     */
+    virtual void refreshScreenBrightness() { }
     virtual void setScreenBrightness(const int value) { Q_UNUSED(value) }
 
     virtual void setScreenLockOrientation(const MobileUI::ScreenLockOrientation orientation) { Q_UNUSED(orientation) }

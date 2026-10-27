@@ -76,6 +76,8 @@ MobileUI::MobileUI(QObject *parent) : QObject(parent)
     // The backend may emit these from a native thread, the connections are then queued.
     connect(m_platform, &PlatformMobileUI::safeAreaMetricsUpdated, this, &MobileUI::applySafeAreas);
     connect(m_platform, &PlatformMobileUI::keyboardHeightUpdated, this, &MobileUI::applyKeyboardHeight);
+    connect(m_platform, &PlatformMobileUI::deviceThemeUpdated, this, &MobileUI::applyDeviceTheme);
+    connect(m_platform, &PlatformMobileUI::screenBrightnessUpdated, this, &MobileUI::applyScreenBrightness);
 
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
     // Track the on-screen keyboard height through Qt's input method (cross-platform).
@@ -122,6 +124,7 @@ MobileUI::MobileUI(QObject *parent) : QObject(parent)
         refreshSystemBars();
         refreshSafeAreas();
         refreshScreenOrientation();
+        refreshScreenBrightness();
     });
 #else
     // Desktop platforms: the device theme follows the color scheme reported by Qt.
@@ -157,6 +160,7 @@ void MobileUI::connectSignals()
                      this, [this](Qt::ApplicationState state) {
         if (state != Qt::ApplicationActive) return;
         refreshTorch();
+        refreshScreenBrightness();
         refreshMobileUI();
     });
 
@@ -275,8 +279,12 @@ void MobileUI::refreshMobileUI()
 
 void MobileUI::refreshDeviceTheme()
 {
-    const MobileUI::Theme theme = m_platform->getDeviceTheme();
-    if (theme == MobileUI::Auto) return; // could not be read, keep the current one
+    m_platform->refreshDeviceTheme();
+}
+
+void MobileUI::applyDeviceTheme(MobileUI::Theme theme)
+{
+    if (theme == MobileUI::Auto) return; // not a theme, keep the current one
 
     if (theme != m_osTheme)
     {
@@ -515,12 +523,19 @@ void MobileUI::applyKeyboardHeight(int height)
 
 /* ************************************************************************** */
 
-int MobileUI::getScreenBrightness() const
+void MobileUI::refreshScreenBrightness()
 {
-    // Avoid a (blocking) backend read when the app has set its own value
-    if (m_screenBrightness >= 0) return m_screenBrightness;
+    m_platform->refreshScreenBrightness();
+}
 
-    return m_platform->getScreenBrightness();
+void MobileUI::applyScreenBrightness(int value)
+{
+    if (value == m_screenBrightnessSystem) return;
+
+    m_screenBrightnessSystem = value;
+
+    // Only visible when the application has not set its own brightness
+    if (m_screenBrightness < 0) Q_EMIT brightnessUpdated();
 }
 
 void MobileUI::setScreenBrightness(int value)
@@ -528,13 +543,16 @@ void MobileUI::setScreenBrightness(int value)
     // Negative values release the override, values above 100 are clamped
     value = (value < 0) ? -1 : std::min(value, 100);
 
-    const bool changed = (value != m_screenBrightness);
+    const int previous = getScreenBrightness();
 
     // We re-apply, the OS might have changed that on its own
     m_screenBrightness = value;
     m_platform->setScreenBrightness(value);
 
-    if (changed) Q_EMIT brightnessUpdated();
+    // Once released, the OS wide brightness may have changed meanwhile
+    if (value < 0) refreshScreenBrightness();
+
+    if (getScreenBrightness() != previous) Q_EMIT brightnessUpdated();
 }
 
 /* ************************************************************************** */

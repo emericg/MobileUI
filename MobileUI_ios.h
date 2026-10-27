@@ -55,13 +55,13 @@ class IosMobileUI : public PlatformMobileUI
 public:
     explicit IosMobileUI(QObject *parent = nullptr);
 
-    MobileUI::Theme getDeviceTheme() const override;
+    void refreshDeviceTheme() override;
 
     void setTheme_statusbar(const MobileUI::Theme theme) override;
 
     void refreshSafeAreaMetrics() override;
 
-    int getScreenBrightness() const override;
+    void refreshScreenBrightness() override;
     void setScreenBrightness(const int value) override;
 
     void setScreenLockOrientation(const MobileUI::ScreenLockOrientation orientation) override;

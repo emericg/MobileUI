@@ -449,9 +449,11 @@ public:
      * \return screen brightness, from 0 to 100, or -1 when unavailable.
      *
      * Returns the last value passed to setScreenBrightness() (not read back from the OS),
-     * or if brightness has not been set by the app, reads the OS wide brightness level.
+     * or if brightness has not been set by the app, the OS wide brightness level.
+     * The OS wide level is read asynchronously, at startup and when the application becomes active again,
+     * so it is -1 until the first read completes.
      */
-    int getScreenBrightness() const;
+    int getScreenBrightness() const { return (m_screenBrightness >= 0) ? m_screenBrightness : m_screenBrightnessSystem; }
 
     /*!
      * \brief Set screen brightness for the current app (on Android) or system wide (on iOS).
@@ -651,7 +653,8 @@ private:
 
     // Screen states
     MobileUI::ScreenLockOrientation m_screenOrientation = MobileUI::Unlocked;
-    int m_screenBrightness = -1;
+    int m_screenBrightness = -1;        //!< Brightness set by the application, or -1 when unset.
+    int m_screenBrightnessSystem = -1;  //!< OS wide brightness last read from the backend, or -1.
     bool m_screenAlwaysOn = false;
     bool m_screenSecure = false;
     bool m_screenHighRefreshRate = false;
@@ -665,12 +668,25 @@ private:
     //! Connect to screen orientation, window visibility and theme changes.
     void connectSignals();
 
+    //! Request the (actual) device theme from the backend, delivered asynchronously to applyDeviceTheme().
+    void refreshDeviceTheme();
+
     /*!
-     * \brief Read the (actual) device theme from the backend, and notify on change.
+     * \brief Store the device theme read by the backend, and notify on change.
+     * \param theme: MobileUI::Light or MobileUI::Dark.
      *
      * The Auto bar themes may fall back on the device theme, so they are re-derived on change.
      */
-    void refreshDeviceTheme();
+    void applyDeviceTheme(MobileUI::Theme theme);
+
+    //! Request the OS wide screen brightness from the backend, delivered asynchronously to applyScreenBrightness().
+    void refreshScreenBrightness();
+
+    /*!
+     * \brief Store the OS wide screen brightness read by the backend, and notify on change.
+     * \param value: the OS wide screen brightness, from 0 to 100.
+     */
+    void applyScreenBrightness(int value);
 
     /*!
      * \brief Re-apply the status bar and navigation bar colors and themes.

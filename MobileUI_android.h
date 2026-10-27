@@ -27,10 +27,8 @@
 
 #include "MobileUI_private.h"
 
-#include <QVariant>
 #include <QJniObject>
 
-#include <functional>
 
 /* ************************************************************************** */
 
@@ -38,25 +36,12 @@
  * \brief Android backend for MobileUI (JNI to the activity Window, WindowInsets and system services).
  *
  * Implements the PlatformMobileUI interface. Most calls are dispatched to the Android main thread,
- * reads either wait for a bounded time, or deliver their result asynchronously through signals.
+ * and reads deliver their result asynchronously through signals.
+ * The Qt thread never waits for the Android main thread, as it may itself be waiting on the Qt thread.
  */
 class AndroidMobileUI : public PlatformMobileUI
 {
     Q_OBJECT
-
-    //! Maximum time the Qt thread waits for a result from the Android main thread.
-    static constexpr int s_androidMainThreadTimeoutMs = 100;
-
-    /*!
-     * \brief Run a runnable on the Android main thread, and wait (for a bounded time) for its result.
-     * \param runnable: the code to run, it must only capture by value (it may outlive this call).
-     * \return the runnable result, or an invalid QVariant if it did not complete in time.
-     *
-     * The Android main thread may itself be blocked waiting on the Qt thread,
-     * for instance while the activity is paused and its surface destroyed,
-     * so an unbounded wait could deadlock both threads.
-     */
-    static QVariant runOnAndroidMainThreadSync(const std::function<QVariant()> &runnable);
 
     QJniObject m_vibrator;          //!< Cached Vibrator service, resolved on first use.
     QJniObject m_cameraManager;     //!< Cached CameraManager service, resolved on first torch use.
@@ -65,7 +50,7 @@ class AndroidMobileUI : public PlatformMobileUI
 public:
     explicit AndroidMobileUI(QObject *parent = nullptr);
 
-    MobileUI::Theme getDeviceTheme() const override;
+    void refreshDeviceTheme() override;
 
     bool getSystemBarColorsSupported() const override;
 
@@ -78,7 +63,7 @@ public:
     void refreshSafeAreaMetrics() override;
     void refreshKeyboardHeight() override;
 
-    int getScreenBrightness() const override;
+    void refreshScreenBrightness() override;
     void setScreenBrightness(const int value) override;
 
     void setScreenLockOrientation(const MobileUI::ScreenLockOrientation orientation) override;

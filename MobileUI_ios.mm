@@ -106,18 +106,18 @@ IosMobileUI::IosMobileUI(QObject *parent) : PlatformMobileUI(parent)
 
 /* ************************************************************************** */
 
-MobileUI::Theme IosMobileUI::getDeviceTheme() const
+void IosMobileUI::refreshDeviceTheme()
 {
     // The window scene traits follow the system appearance (unlike a window or view controller,
     // they are not affected by an overrideUserInterfaceStyle), and exist before any key window.
     UIWindowScene *windowScene = activeWindowScene();
-    if (!windowScene) return MobileUI::Theme::Auto;
+    if (!windowScene) return;
 
     switch (windowScene.traitCollection.userInterfaceStyle)
     {
-    case UIUserInterfaceStyleDark: return MobileUI::Theme::Dark;
-    case UIUserInterfaceStyleLight: return MobileUI::Theme::Light;
-    default: return MobileUI::Theme::Auto;
+    case UIUserInterfaceStyleDark: Q_EMIT deviceThemeUpdated(MobileUI::Theme::Dark); break;
+    case UIUserInterfaceStyleLight: Q_EMIT deviceThemeUpdated(MobileUI::Theme::Light); break;
+    default: break;
     }
 }
 
@@ -167,9 +167,12 @@ void IosMobileUI::refreshSafeAreaMetrics()
 
 /* ************************************************************************** */
 
-int IosMobileUI::getScreenBrightness() const
+void IosMobileUI::refreshScreenBrightness()
 {
-    return static_cast<int>(std::lround([UIScreen mainScreen].brightness * 100.f));
+    // While the application brightness is applied, the system brightness is the one saved before
+    const double brightness = (m_brightnessSystem >= 0.0) ? m_brightnessSystem : [UIScreen mainScreen].brightness;
+
+    Q_EMIT screenBrightnessUpdated(static_cast<int>(std::lround(brightness * 100.0)));
 }
 
 /* ************************************************************************** */
