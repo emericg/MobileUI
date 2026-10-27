@@ -41,6 +41,8 @@
 #include <QTimer>
 #include <QDebug>
 
+#include <cmath>
+
 /* ************************************************************************** */
 
 MobileUI *MobileUI::getInstance()
@@ -111,8 +113,7 @@ MobileUI::MobileUI(QObject *parent) : QObject(parent)
     // so we defer the signal hookup and the first safe area computation (and mostly
     // everything else too) until the event loop is running.
     QTimer::singleShot(0, this, [this]() {
-        // connectSignals() must be called only ONCE
-        connectSignals();
+        connectSignals(); // connectSignals() must be called only ONCE
 
         refreshSystemBars();
         refreshSafeAreas();

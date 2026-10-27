@@ -71,37 +71,37 @@ class MobileUI : public QObject
     QML_ELEMENT
     QML_SINGLETON
 
-    Q_PROPERTY(bool isPhone READ isDevicePhone CONSTANT)
-    Q_PROPERTY(bool isTablet READ isDeviceTablet CONSTANT)
+    Q_PROPERTY(bool isPhone READ isDevicePhone CONSTANT FINAL)
+    Q_PROPERTY(bool isTablet READ isDeviceTablet CONSTANT FINAL)
 
-    Q_PROPERTY(Theme deviceTheme READ getDeviceTheme NOTIFY deviceThemeUpdated)
+    Q_PROPERTY(Theme deviceTheme READ getDeviceTheme NOTIFY deviceThemeUpdated FINAL)
 
-    Q_PROPERTY(QColor statusbarColor READ getStatusbarColor WRITE setStatusbarColor NOTIFY statusbarUpdated)
-    Q_PROPERTY(QColor statusbarContentColor READ getStatusbarContentColor WRITE setStatusbarContentColor NOTIFY statusbarUpdated)
-    Q_PROPERTY(Theme statusbarTheme READ getStatusbarTheme WRITE setStatusbarTheme NOTIFY statusbarUpdated)
-    Q_PROPERTY(Theme statusbarThemeSet READ getStatusbarThemeSet NOTIFY statusbarUpdated)
+    Q_PROPERTY(QColor statusbarColor READ getStatusbarColor WRITE setStatusbarColor NOTIFY statusbarUpdated FINAL)
+    Q_PROPERTY(QColor statusbarContentColor READ getStatusbarContentColor WRITE setStatusbarContentColor NOTIFY statusbarUpdated FINAL)
+    Q_PROPERTY(Theme statusbarTheme READ getStatusbarTheme WRITE setStatusbarTheme NOTIFY statusbarUpdated FINAL)
+    Q_PROPERTY(Theme statusbarThemeSet READ getStatusbarThemeSet NOTIFY statusbarUpdated FINAL)
 
-    Q_PROPERTY(QColor navbarColor READ getNavbarColor WRITE setNavbarColor NOTIFY navbarUpdated)
-    Q_PROPERTY(QColor navbarContentColor READ getNavbarContentColor WRITE setNavbarContentColor NOTIFY navbarUpdated)
-    Q_PROPERTY(Theme navbarTheme READ getNavbarTheme WRITE setNavbarTheme NOTIFY navbarUpdated)
-    Q_PROPERTY(Theme navbarThemeSet READ getNavbarThemeSet NOTIFY navbarUpdated)
+    Q_PROPERTY(QColor navbarColor READ getNavbarColor WRITE setNavbarColor NOTIFY navbarUpdated FINAL)
+    Q_PROPERTY(QColor navbarContentColor READ getNavbarContentColor WRITE setNavbarContentColor NOTIFY navbarUpdated FINAL)
+    Q_PROPERTY(Theme navbarTheme READ getNavbarTheme WRITE setNavbarTheme NOTIFY navbarUpdated FINAL)
+    Q_PROPERTY(Theme navbarThemeSet READ getNavbarThemeSet NOTIFY navbarUpdated FINAL)
 
-    Q_PROPERTY(int statusbarHeight READ getStatusbarHeight NOTIFY safeAreaUpdated)
-    Q_PROPERTY(int navbarHeight READ getNavbarHeight NOTIFY safeAreaUpdated)
-    Q_PROPERTY(int keyboardHeight READ getKeyboardHeight NOTIFY keyboardUpdated)
+    Q_PROPERTY(int statusbarHeight READ getStatusbarHeight NOTIFY safeAreaUpdated FINAL)
+    Q_PROPERTY(int navbarHeight READ getNavbarHeight NOTIFY safeAreaUpdated FINAL)
+    Q_PROPERTY(int keyboardHeight READ getKeyboardHeight NOTIFY keyboardUpdated FINAL)
 
-    Q_PROPERTY(int safeAreaTop READ getSafeAreaTop NOTIFY safeAreaUpdated)
-    Q_PROPERTY(int safeAreaLeft READ getSafeAreaLeft NOTIFY safeAreaUpdated)
-    Q_PROPERTY(int safeAreaRight READ getSafeAreaRight NOTIFY safeAreaUpdated)
-    Q_PROPERTY(int safeAreaBottom READ getSafeAreaBottom NOTIFY safeAreaUpdated)
+    Q_PROPERTY(int safeAreaTop READ getSafeAreaTop NOTIFY safeAreaUpdated FINAL)
+    Q_PROPERTY(int safeAreaLeft READ getSafeAreaLeft NOTIFY safeAreaUpdated FINAL)
+    Q_PROPERTY(int safeAreaRight READ getSafeAreaRight NOTIFY safeAreaUpdated FINAL)
+    Q_PROPERTY(int safeAreaBottom READ getSafeAreaBottom NOTIFY safeAreaUpdated FINAL)
 
-    Q_PROPERTY(ScreenLockOrientation screenLockOrientation READ getScreenLockOrientation WRITE setScreenLockOrientation NOTIFY screenUpdated)
-    Q_PROPERTY(int screenBrightness READ getScreenBrightness WRITE setScreenBrightness NOTIFY screenUpdated)
-    Q_PROPERTY(bool screenAlwaysOn READ getScreenAlwaysOn WRITE setScreenAlwaysOn NOTIFY screenUpdated)
-    Q_PROPERTY(bool screenSecure READ getScreenSecure WRITE setScreenSecure NOTIFY screenUpdated)
-    Q_PROPERTY(bool screenHighRefreshRate READ getScreenHighRefreshRate WRITE setScreenHighRefreshRate NOTIFY screenUpdated)
+    Q_PROPERTY(ScreenLockOrientation screenLockOrientation READ getScreenLockOrientation WRITE setScreenLockOrientation NOTIFY screenUpdated FINAL)
+    Q_PROPERTY(int screenBrightness READ getScreenBrightness WRITE setScreenBrightness NOTIFY screenUpdated FINAL)
+    Q_PROPERTY(bool screenAlwaysOn READ getScreenAlwaysOn WRITE setScreenAlwaysOn NOTIFY screenUpdated FINAL)
+    Q_PROPERTY(bool screenSecure READ getScreenSecure WRITE setScreenSecure NOTIFY screenUpdated FINAL)
+    Q_PROPERTY(bool screenHighRefreshRate READ getScreenHighRefreshRate WRITE setScreenHighRefreshRate NOTIFY screenUpdated FINAL)
 
-    Q_PROPERTY(bool torchEnabled READ getTorchEnabled WRITE setTorchEnabled NOTIFY torchUpdated)
+    Q_PROPERTY(bool torchEnabled READ getTorchEnabled WRITE setTorchEnabled NOTIFY torchUpdated FINAL)
 
 Q_SIGNALS:
     void deviceThemeUpdated();  //!< Emitted when the device OS theme (light/dark mode) changes.
