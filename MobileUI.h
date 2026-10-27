@@ -186,7 +186,9 @@ public:
 
     /*!
      * \brief Get the theme currently in effect on this device.
-     * \return see MobileUI::Theme enum.
+     * \return MobileUI::Light or MobileUI::Dark, or MobileUI::Auto while unknown (not read / reported by the OS yet).
+     *
+     * The device theme is read asynchronously on mobile platforms, so it is MobileUI::Auto until the first read completes.
      */
     MobileUI::Theme getDeviceTheme() const { return m_osTheme; }
 
@@ -227,6 +229,8 @@ public:
      *
      * When the color is opaque and the status bar theme is set to Auto, a matching
      * Light/Dark theme is derived automatically from the color perceived luminance.
+     * A translucent color is applied, but not used to derive the theme,
+     * use setStatusbarContentColor() with the color the bar is actually shown over.
      */
     void setStatusbarColor(const QColor &color);
 
@@ -245,8 +249,8 @@ public:
      * When the color is opaque and the status bar theme is set to Auto, a matching
      * Light/Dark theme is derived automatically from the color perceived luminance.
      *
-     * When an invalid color is set, the content color is cleared, and Auto derivation
-     * falls back to statusbarColor, and if that's not set either, to the device theme.
+     * When an invalid or translucent color is set, Auto derivation falls back to statusbarColor,
+     * and if that's not usable either, to the device theme. An invalid color also clears the content color.
      */
     void setStatusbarContentColor(const QColor &color);
 
@@ -288,6 +292,8 @@ public:
      *
      * When the color is opaque and the navigation bar theme is set to Auto, a matching
      * Light/Dark theme is derived automatically from the color perceived luminance.
+     * A translucent color is applied, but not used to derive the theme,
+     * use setNavbarContentColor() with the color the bar is actually shown over.
      */
     void setNavbarColor(const QColor &color);
 
@@ -307,8 +313,8 @@ public:
      * When the color is opaque and the navigation bar theme is set to Auto, a matching
      * Light/Dark theme is derived automatically from the color perceived luminance.
      *
-     * When an invalid color is set, the content color is cleared, and Auto derivation
-     * falls back to navbarColor, and if that's not set either, to the device theme.
+     * When an invalid or translucent color is set, Auto derivation falls back to navbarColor,
+     * and if that's not usable either, to the device theme. An invalid color also clears the content color.
      */
     void setNavbarContentColor(const QColor &color);
 
@@ -561,7 +567,8 @@ public:
      * false on devices with no flash.
      *
      * The state is read back when the application becomes active again, to catch changes made
-     * outside of the application (on iOS only, Android has no API to read the torch state back).
+     * outside of the application (on iOS only: Android only reports the torch state through
+     * CameraManager.registerTorchCallback(), which requires a Java callback class MobileUI doesn't ship).
      */
     bool getTorchEnabled() const { return m_torchEnabled; }
 
@@ -628,7 +635,7 @@ private:
     bool m_isTablet = false;
 
     // OS theme
-    MobileUI::Theme m_osTheme = MobileUI::Light;
+    MobileUI::Theme m_osTheme = MobileUI::Auto;
 
     // System bars capabilities
     bool m_systemBarColorsSupported = false;
@@ -780,12 +787,12 @@ private:
      * \param bar: m_statusbar or m_navbar.
      * \return true if bar.themeSet changed (it is not applied to the platform, nor notified).
      *
-     * Uses the content color first if usable (valid and not fully transparent), then the bar color,
+     * Uses the content color first if usable (valid and opaque), then the bar color,
      * and if neither is usable, falls back to the device theme.
      */
     bool deriveBarTheme(SystemBar &bar) const;
 
-    //! Apply the bar color to the platform backend, if set.
+    //! Apply the bar color to the platform backend, if set and supported.
     void applyBarColor(const SystemBar &bar);
 
     //! Apply the bar theme (set or derived) to the platform backend, if any.

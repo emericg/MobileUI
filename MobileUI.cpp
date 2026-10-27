@@ -419,11 +419,14 @@ void MobileUI::setBarTheme(SystemBar &bar, const MobileUI::Theme theme)
 /*!
  * \brief Tell whether a color can be used to derive a system bar theme.
  * \param color: the color to check.
- * \return true if the color is valid and not fully transparent.
+ * \return true if the color is valid and opaque.
+ *
+ * The perceived contrast of a translucent color depends on what is painted underneath,
+ * which MobileUI can't know, so translucent colors are never used.
  */
 static bool isReferenceColor(const QColor &color)
 {
-    return color.isValid() && color.alpha() > 0;
+    return (color.isValid() && color.alpha() == 255);
 }
 
 bool MobileUI::deriveBarTheme(SystemBar &bar) const
@@ -432,9 +435,13 @@ bool MobileUI::deriveBarTheme(SystemBar &bar) const
 
     MobileUI::Theme theme = m_osTheme;
     if (isReferenceColor(bar.contentColor))
+    {
         theme = isColorLight_android(bar.contentColor) ? MobileUI::Light : MobileUI::Dark;
+    }
     else if (isReferenceColor(bar.color))
+    {
         theme = isColorLight_android(bar.color) ? MobileUI::Light : MobileUI::Dark;
+    }
 
     if (theme == bar.themeSet) return false;
 
@@ -444,7 +451,7 @@ bool MobileUI::deriveBarTheme(SystemBar &bar) const
 
 void MobileUI::applyBarColor(const SystemBar &bar)
 {
-    if (!bar.color.isValid()) return;
+    if (!m_systemBarColorsSupported || !bar.color.isValid()) return;
 
     if (&bar == &m_statusbar) m_platform->setColor_statusbar(bar.color);
     else m_platform->setColor_navbar(bar.color);
@@ -524,6 +531,9 @@ void MobileUI::refreshScreenBrightness()
 
 void MobileUI::applyScreenBrightness(int value)
 {
+    // Some OEMs use an extended OS brightness range, reported above 100 by the backend
+    value = std::clamp(value, 0, 100);
+
     if (value == m_screenBrightnessSystem) return;
 
     m_screenBrightnessSystem = value;

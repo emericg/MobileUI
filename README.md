@@ -255,7 +255,9 @@ The "reference color" used to derive the theme while `statusbarTheme` is `Auto` 
 
 This is meant to be used in edge-to-edge mode: you can choose to use a fully transparent status bar, and paint your own content freely behind that bar, but you want the text/icon contrast to still follow that content color.
 
-When unset, derivation falls back to `statusbarColor`, and if that isn't set either, the OS will take back control of the theme.
+Only opaque colors are used to derive the theme: the contrast of a translucent color depends on what's painted underneath. When unset (or translucent), derivation falls back to `statusbarColor`, and if that isn't usable either, to the device OS theme.
+
+If you use a translucent `statusbarColor` (a scrim over your content), set `statusbarContentColor` to the color the bar is actually shown over.
 
 > statusbarTheme
 
@@ -263,7 +265,7 @@ Set the status bar theme: `MobileUI.Auto` (the default), `MobileUI.Light` or `Mo
 
 This drives the status bar foreground contrast — the clock, status icons and text. `Light` means a light bar background, so the system draws dark icons; `Dark` means a dark background, so it draws light icons.
 
-`Auto` derives the theme from the bar's reference color — `statusbarContentColor` if used, otherwise the default `statusbarColor` — and leaves the theme to the OS when no usable color is available. `Light` / `Dark` force it explicitly.
+`Auto` derives the theme from the bar's reference color — `statusbarContentColor` if usable, otherwise the default `statusbarColor` — and falls back to the device OS theme when no opaque color is available. `Light` / `Dark` force it explicitly.
 
 Unlike `statusbarColor` (Android only, and capped at API 34), the theme keeps working everywhere — on iOS, and on Android including **Android 15+ (API 35+)** in edge-to-edge mode. On Android it goes through `WindowInsetsController.setSystemBarsAppearance()` on API 30+, and the legacy `SYSTEM_UI_FLAG_LIGHT_STATUS_BAR` system-UI flag on API 28–29.
 
@@ -276,7 +278,7 @@ On iOS and Android API 28+, the theme must be set each time the window visibilit
 
 > statusbarThemeSet
 
-Read-only: the theme actually applied right now (`MobileUI.Light` or `MobileUI.Dark`). In `Auto` mode with no usable bar color, it falls back to the device OS theme as a deterministic default.
+Read-only: the theme actually applied right now (`MobileUI.Light` or `MobileUI.Dark`). In `Auto` mode with no usable bar color, it falls back to the device OS theme as a deterministic default (and stays `MobileUI.Auto`, leaving the bar untouched, while the device theme is unknown).
 
 > navbarColor
 
@@ -297,7 +299,9 @@ The "reference color" used to derive the theme while `navbarTheme` is `Auto`.
 
 This is meant to be used in edge-to-edge mode: you can choose to use a fully transparent navigation bar, and paint your own content freely behind that bar, but you want the text/icon contrast to still follow that content color.
 
-When unset, derivation falls back to `navbarColor`, and if that isn't set either, the OS will take back control of the theme.
+Only opaque colors are used to derive the theme: the contrast of a translucent color depends on what's painted underneath. When unset (or translucent), derivation falls back to `navbarColor`, and if that isn't usable either, to the device OS theme.
+
+If you use a translucent `navbarColor` (a scrim over your content), set `navbarContentColor` to the color the bar is actually shown over.
 
 > navbarTheme
 
@@ -305,7 +309,7 @@ Set the navigation bar theme: `MobileUI.Auto` (the default), `MobileUI.Light` or
 
 This drives the navigation bar foreground contrast — the 3-button icon color, or the gesture handle tint. `Light` means a light bar background, so the system draws dark icons; `Dark` means a dark background, so it draws light icons.
 
-`Auto` derives the theme from the bar's reference color — `navbarContentColor` if used, otherwise the default `navbarColor` — and leaves the theme to the OS when no usable color is available. `Light` / `Dark` force it explicitly.
+`Auto` derives the theme from the bar's reference color — `navbarContentColor` if usable, otherwise the default `navbarColor` — and falls back to the device OS theme when no opaque color is available. `Light` / `Dark` force it explicitly.
 
 Unlike `navbarColor`, the theme keeps working on every supported Android version, including **Android 15+ (API 35+)** in edge-to-edge mode. It goes through `WindowInsetsController.setSystemBarsAppearance()` on API 30+, and the legacy `SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR` system-UI flag on API 28–29.
 
@@ -313,13 +317,16 @@ On Android API 28+, the theme must be set each time the window visibility or ori
 
 > navbarThemeSet
 
-Read-only: the theme actually applied right now (`MobileUI.Light` or `MobileUI.Dark`). In `Auto` mode with no usable bar color, it falls back to the device OS theme as a deterministic default.
+Read-only: the theme actually applied right now (`MobileUI.Light` or `MobileUI.Dark`). In `Auto` mode with no usable bar color, it falls back to the device OS theme as a deterministic default (and stays `MobileUI.Auto`, leaving the bar untouched, while the device theme is unknown).
 
 ### Device theme
 
 > deviceTheme
 
 You can get the device OS theme by reading the deviceTheme property.
+
+It is `MobileUI.Auto` while unknown: on mobile the device theme is read asynchronously at startup,
+and on desktop it may not be reported at all. Compare against `MobileUI.Dark` / `MobileUI.Light` explicitly.
 
 MobileUI listen to the change affecting this value and will signal you when it's changed.
 
@@ -331,7 +338,7 @@ Connections {
     target: Qt.application
     function onStateChanged() {
         if (Qt.application.state === Qt.ApplicationActive) {
-            console.log("device theme (%1)".arg(MobileUI.deviceTheme ? "dark" : "light"))
+            console.log("device theme (%1)".arg(MobileUI.deviceTheme === MobileUI.Dark ? "dark" : "light"))
         }
     }
 }
