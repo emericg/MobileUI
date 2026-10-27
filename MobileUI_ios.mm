@@ -192,9 +192,7 @@ void IosMobileUI::setScreenBrightness(const int value)
         return;
     }
 
-    float brightness = value / 100.f; // brightness is 0.0 to 1.0
-    if (brightness < 0.0f) brightness = 0.0f;
-    if (brightness > 1.0f) brightness = 1.0f;
+    const float brightness = value / 100.f; // brightness is 0.0 to 1.0
 
     if (m_brightnessSystem < 0.0) m_brightnessSystem = [UIScreen mainScreen].brightness;
     m_brightnessApp = brightness;
@@ -314,14 +312,7 @@ void IosMobileUI::setScreenLockOrientation(const MobileUI::ScreenLockOrientation
 
 void IosMobileUI::setScreenAlwaysOn(const bool on)
 {
-    if (on)
-    {
-        [[UIApplication sharedApplication] setIdleTimerDisabled: YES];
-    }
-    else
-    {
-        [[UIApplication sharedApplication] setIdleTimerDisabled: NO];
-    }
+    [[UIApplication sharedApplication] setIdleTimerDisabled:(on ? YES : NO)];
 }
 
 void IosMobileUI::setScreenHighRefreshRate(const bool value)
@@ -346,7 +337,6 @@ void IosMobileUI::triggerHapticFeedback(const MobileUI::HapticFeedback type)
         {
             UISelectionFeedbackGenerator *generator = [[UISelectionFeedbackGenerator alloc] init];
             [generator selectionChanged];
-            generator = nil;
         } break;
 
         case MobileUI::HapticLight:
@@ -359,7 +349,6 @@ void IosMobileUI::triggerHapticFeedback(const MobileUI::HapticFeedback type)
 
             UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:style];
             [generator impactOccurred];
-            generator = nil;
         } break;
 
         case MobileUI::HapticSuccess:
@@ -372,7 +361,6 @@ void IosMobileUI::triggerHapticFeedback(const MobileUI::HapticFeedback type)
 
             UINotificationFeedbackGenerator *generator = [[UINotificationFeedbackGenerator alloc] init];
             [generator notificationOccurred:notif];
-            generator = nil;
         } break;
     }
 }

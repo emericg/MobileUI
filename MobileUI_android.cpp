@@ -24,12 +24,9 @@
 #include "MobileUI_android.h"
 
 #include <QGuiApplication>
-#include <QScreen>
 #include <QWindow>
-#include <QTimer>
 #include <QFuture>
 #include <QPointer>
-#include <QDebug>
 
 #include <QJniObject>
 #include <QJniEnvironment>
@@ -593,7 +590,6 @@ void AndroidMobileUI::setScreenBrightness(const int value)
         if (value >= 0)
         {
             brightness = value / 100.f; // screenBrightness is 0.0 to 1.0
-            if (brightness > 1.0f) brightness = 1.0f;
         }
 
         layoutParams.setField("screenBrightness", brightness);

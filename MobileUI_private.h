@@ -80,8 +80,8 @@ Q_SIGNALS:
     void screenBrightnessUpdated(int value);
 
 public:
-    PlatformMobileUI(QObject *parent = nullptr) : QObject(parent) { }
-    virtual ~PlatformMobileUI() = default;
+    explicit PlatformMobileUI(QObject *parent = nullptr) : QObject(parent) { }
+    ~PlatformMobileUI() override = default;
 
     //! Set the application window MobileUI is tracking (see MobileUI::refreshWindow()).
     void setWindow(QWindow *window) { m_window = window; }
@@ -150,6 +150,8 @@ public:
      * Same threading rules as refreshSafeAreaMetrics().
      */
     virtual void refreshScreenBrightness() { }
+
+    //! Set the screen brightness, from 0 to 100, or -1 to release the override (the value is sanitized by MobileUI).
     virtual void setScreenBrightness(const int value) { Q_UNUSED(value) }
 
     virtual void setScreenLockOrientation(const MobileUI::ScreenLockOrientation orientation) { Q_UNUSED(orientation) }

@@ -79,6 +79,14 @@ MobileUI::MobileUI(QObject *parent) : QObject(parent)
     connect(m_platform, &PlatformMobileUI::deviceThemeUpdated, this, &MobileUI::applyDeviceTheme);
     connect(m_platform, &PlatformMobileUI::screenBrightnessUpdated, this, &MobileUI::applyScreenBrightness);
 
+    // A light/dark mode change does not emit orientationChanged/visibilityChanged,
+    // so make sure we re-read the device theme and re-apply our settings.
+    if (QStyleHints *hints = qApp->styleHints())
+    {
+        connect(hints, &QStyleHints::colorSchemeChanged,
+                this, [this](Qt::ColorScheme) { refreshDeviceTheme(); refreshMobileUI(); });
+    }
+
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
     // Track the on-screen keyboard height through Qt's input method (cross-platform).
     // Important caveat:
@@ -107,8 +115,8 @@ MobileUI::MobileUI(QObject *parent) : QObject(parent)
     QScreen *screen = qApp->primaryScreen();
     if (screen)
     {
-        double screenSizeInch = std::sqrt(std::pow(screen->physicalSize().width(), 2.0) +
-                                          std::pow(screen->physicalSize().height(), 2.0)) / (2.54 * 10.0);
+        const QSizeF size = screen->physicalSize(); // in millimeters
+        const double screenSizeInch = std::hypot(size.width(), size.height()) / 25.4;
 
         if (screenSizeInch >= 7.0) m_isTablet = true;
         else m_isPhone = true;
@@ -123,16 +131,10 @@ MobileUI::MobileUI(QObject *parent) : QObject(parent)
         refreshDeviceTheme();
         refreshSystemBars();
         refreshSafeAreas();
-        refreshScreenOrientation();
         refreshScreenBrightness();
     });
 #else
     // Desktop platforms: the device theme follows the color scheme reported by Qt.
-    if (QStyleHints *hints = qApp->styleHints())
-    {
-        connect(hints, &QStyleHints::colorSchemeChanged,
-                this, [this](Qt::ColorScheme) { refreshDeviceTheme(); });
-    }
     refreshDeviceTheme();
 #endif
 }
@@ -163,15 +165,6 @@ void MobileUI::connectSignals()
         refreshScreenBrightness();
         refreshMobileUI();
     });
-
-    // A light/dark mode change does not emit orientationChanged/visibilityChanged,
-    // so make sure we re-apply our settings.
-
-    if (QStyleHints *hints = qApp->styleHints())
-    {
-        QObject::connect(hints, &QStyleHints::colorSchemeChanged,
-                         this, [this](Qt::ColorScheme) { refreshDeviceTheme(); refreshMobileUI(); });
-    }
 }
 
 /* ************************************************************************** */
@@ -239,6 +232,9 @@ bool MobileUI::refreshWindow()
 #endif
 
         trackScreen(window->screen());
+
+        // An orientation lock set before the window was available may have been ignored
+        refreshScreenOrientation();
     }
 
     return true;
@@ -284,8 +280,6 @@ void MobileUI::refreshDeviceTheme()
 
 void MobileUI::applyDeviceTheme(MobileUI::Theme theme)
 {
-    if (theme == MobileUI::Auto) return; // not a theme, keep the current one
-
     if (theme != m_osTheme)
     {
         m_osTheme = theme;

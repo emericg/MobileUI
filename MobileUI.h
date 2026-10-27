@@ -667,7 +667,7 @@ private:
     // On-screen keyboard height
     int m_keyboardHeight = 0;
 
-    //! Connect to screen orientation, window visibility and theme changes.
+    //! Connect to screen orientation, window and application state changes.
     void connectSignals();
 
     //! Request the (actual) device theme from the backend, delivered asynchronously to applyDeviceTheme().
@@ -710,13 +710,15 @@ private:
      * \brief Re-apply the screen orientation lock.
      *
      * An orientation lock set before the window is available would be ignored but recorded as set on iOS,
-     * so re-apply it with other refresh*() calls from the MobileUI() constructor initial singleShot timer.
+     * so re-apply it whenever the tracked application window changes (see refreshWindow()).
      */
     void refreshScreenOrientation();
 
     /*!
      * \brief Select the application window to track, and connect to its visibility, screen and safe area changes.
      * \return true if the tracked window changed.
+     *
+     * When the tracked window changes, the screen orientation lock is re-applied.
      *
      * Prefers the focus window, then keeps the current one (there is no focus window while
      * the application is in the background), then falls back to the first visible top-level window.
